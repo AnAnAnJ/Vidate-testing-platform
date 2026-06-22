@@ -13,9 +13,16 @@ function getClient() {
   }
 
   if (!client) {
-    client = new MongoClient(config.mongo.uri, {
+    const clientOptions = {
       maxPoolSize: 4
-    });
+    };
+
+    if (config.mongo.tls) {
+      clientOptions.tls = true;
+      clientOptions.tlsAllowInvalidCertificates = config.mongo.tlsAllowInvalidCertificates;
+    }
+
+    client = new MongoClient(config.mongo.uri, clientOptions);
   }
 
   return client;

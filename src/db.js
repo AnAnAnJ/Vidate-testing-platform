@@ -125,7 +125,7 @@ function getPool() {
   }
 
   if (!pool) {
-    pool = mysql.createPool({
+    const poolOptions = {
       host: config.db.host,
       port: config.db.port,
       user: config.db.user,
@@ -133,7 +133,15 @@ function getPool() {
       waitForConnections: true,
       connectionLimit: config.db.connectionLimit,
       namedPlaceholders: false
-    });
+    };
+
+    if (config.db.ssl) {
+      poolOptions.ssl = {
+        rejectUnauthorized: config.db.sslRejectUnauthorized
+      };
+    }
+
+    pool = mysql.createPool(poolOptions);
   }
 
   return pool;

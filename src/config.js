@@ -24,6 +24,24 @@ function readNonNegativeInteger(name, fallback) {
   return value;
 }
 
+function readBoolean(name, fallback = false) {
+  const rawValue = process.env[name];
+
+  if (rawValue === undefined || rawValue === "") {
+    return fallback;
+  }
+
+  if (["1", "true", "yes", "on"].includes(rawValue.toLowerCase())) {
+    return true;
+  }
+
+  if (["0", "false", "no", "off"].includes(rawValue.toLowerCase())) {
+    return false;
+  }
+
+  throw new Error(`${name} must be a boolean`);
+}
+
 export const config = {
   port: readPositiveInteger("PORT", 3000),
   db: {
@@ -31,11 +49,15 @@ export const config = {
     port: readPositiveInteger("DB_PORT", 3306),
     user: process.env.DB_USER ?? "root",
     password: process.env.DB_PASSWORD,
-    connectionLimit: readPositiveInteger("DB_CONNECTION_LIMIT", 4)
+    connectionLimit: readPositiveInteger("DB_CONNECTION_LIMIT", 4),
+    ssl: readBoolean("DB_SSL", false),
+    sslRejectUnauthorized: readBoolean("DB_SSL_REJECT_UNAUTHORIZED", true)
   },
   mongo: {
     uri: process.env.MONGO_URI,
     database: process.env.MONGO_DB_NAME,
+    tls: readBoolean("MONGO_TLS", false),
+    tlsAllowInvalidCertificates: readBoolean("MONGO_TLS_ALLOW_INVALID_CERTIFICATES", false),
     sayhiCollection: process.env.MONGO_SAYHI_COLLECTION ?? "user_sayhi_record",
     sayhiStrategyCollection: process.env.MONGO_SAYHI_STRATEGY_COLLECTION ?? "user_message_strategy",
     sayhiLimit: readPositiveInteger("SAYHI_QUERY_LIMIT", 50),
