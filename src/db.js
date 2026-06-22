@@ -2,6 +2,7 @@ import mysql from "mysql2/promise";
 import {
   config,
   getMissingDbConfigKeys,
+  getMissingFakeVideoInviteCardConfigKeys,
   getMissingInviteCardConfigKeys,
   getMissingMemberEventConfigKeys,
   getMissingMongoConfigKeys,
@@ -835,6 +836,10 @@ export function getPublicRuntimeConfig() {
     inviteCard: {
       configured: getMissingInviteCardConfigKeys().length === 0,
       missingKeys: getMissingInviteCardConfigKeys()
+    },
+    fakeVideoInviteCard: {
+      configured: getMissingFakeVideoInviteCardConfigKeys().length === 0,
+      missingKeys: getMissingFakeVideoInviteCardConfigKeys()
     }
   };
 }

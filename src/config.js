@@ -51,6 +51,10 @@ export const config = {
     authToken: process.env.INVITE_CARD_AUTH_TOKEN,
     clientId: process.env.INVITE_CARD_CLIENT_ID ?? "dev_a4972fc116bc84376ce4f2ecb1f48337",
     timeoutMs: readPositiveInteger("INVITE_CARD_TIMEOUT_MS", 10000)
+  },
+  fakeVideoInviteCard: {
+    url: process.env.FAKE_VIDEO_INVITE_CARD_URL ?? "https://test-api.vidatee.com/vidate/v1/fake_video/send_call_notify",
+    timeoutMs: readPositiveInteger("FAKE_VIDEO_INVITE_CARD_TIMEOUT_MS", 10000)
   }
 };
 
@@ -104,6 +108,14 @@ export function getMissingInviteCardConfigKeys() {
   return [
     ["INVITE_CARD_URL", config.inviteCard.url],
     ["INVITE_CARD_CLIENT_ID", config.inviteCard.clientId]
+  ]
+    .filter(([, value]) => value === undefined || value === "")
+    .map(([key]) => key);
+}
+
+export function getMissingFakeVideoInviteCardConfigKeys() {
+  return [
+    ["FAKE_VIDEO_INVITE_CARD_URL", config.fakeVideoInviteCard.url]
   ]
     .filter(([, value]) => value === undefined || value === "")
     .map(([key]) => key);

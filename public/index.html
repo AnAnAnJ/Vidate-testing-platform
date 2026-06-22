@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>vidate</title>
-    <link rel="stylesheet" href="/styles.css?v=20260611-content-subtabs">
+    <link rel="stylesheet" href="/styles.css?v=20260622-video-labels">
   </head>
   <body>
     <div class="app-shell">
@@ -33,10 +33,14 @@
           </a>
           <a class="directory-item" href="#videoInviteCard" data-tab="videoInviteCard">
             <span class="directory-icon" aria-hidden="true">卡</span>
-            <span>下发视频邀请卡</span>
+            <span>下发真视频邀请卡</span>
+          </a>
+          <a class="directory-item" href="#fakeVideoInviteCard" data-tab="fakeVideoInviteCard">
+            <span class="directory-icon" aria-hidden="true">假</span>
+            <span>下发假视频邀请卡</span>
           </a>
           <a class="directory-item" href="#freeOneMinuteCall" data-tab="freeOneMinuteCall">
-            <span class="directory-icon" aria-hidden="true">1</span>
+            <span class="directory-icon" aria-hidden="true">免</span>
             <span>免费一分钟通话</span>
           </a>
           <a class="directory-item" href="#streamerPpvAudit" data-tab="streamerPpvAudit">
@@ -82,7 +86,7 @@
                 </label>
               </div>
 
-              <button id="submitButton" class="primary-button" type="submit">执行更新</button>
+              <button id="submitButton" class="primary-button" type="submit">更新</button>
             </form>
           </div>
 
@@ -114,15 +118,15 @@
           </div>
 
           <form id="memberSubscriptionForm" class="form">
-            <div class="form-grid">
+            <div class="form-grid member-form-grid">
               <label class="field">
                 <span>UID</span>
-                <input id="memberUserId" name="userId" inputmode="numeric" autocomplete="off" placeholder="请输入uid" required>
+                <textarea id="memberUserId" name="uid" inputmode="numeric" autocomplete="off" placeholder="请输入uid，多个uid可用逗号或换行分隔" required></textarea>
               </label>
 
               <label class="field">
                 <span>Duration</span>
-                <input id="memberDuration" name="duration" inputmode="numeric" autocomplete="off" placeholder="请输入时长如84600秒为一天" required>
+                <input id="memberDuration" name="duration" inputmode="numeric" autocomplete="off" placeholder="请输入时长86400秒为一天" required>
               </label>
             </div>
 
@@ -141,7 +145,7 @@
           <div class="subtabs" role="tablist" aria-label="sayhi数据操作">
             <a class="subtab-button active" href="#sayhiData-querySayhi" data-subtab="querySayhi" role="tab" aria-selected="true">查询已sayhi数据</a>
             <a class="subtab-button" href="#sayhiData-deleteSayhi" data-subtab="deleteSayhi" role="tab" aria-selected="false">删除sayhi数据</a>
-            <a class="subtab-button" href="#sayhiData-clearSayhi" data-subtab="clearSayhi" role="tab" aria-selected="false">增加sayhi</a>
+            <a class="subtab-button" href="#sayhiData-clearSayhi" data-subtab="clearSayhi" role="tab" aria-selected="false">增加sayhi次数</a>
           </div>
 
           <div class="subtab-panel active" data-subtab-panel="querySayhi" role="tabpanel">
@@ -194,7 +198,7 @@
         <section class="panel operation-panel tool-panel placeholder-panel" id="videoInviteCard" data-panel="videoInviteCard">
           <div class="section-title">
             <p class="eyebrow">Video Invite Card</p>
-            <h2>下发视频邀请卡</h2>
+            <h2>下发真视频邀请卡</h2>
           </div>
 
           <form id="videoInviteCardForm" class="form">
@@ -221,10 +225,35 @@
           <div id="videoInviteCardResult" class="empty-state query-result">暂无执行记录</div>
         </section>
 
+        <section class="panel operation-panel tool-panel placeholder-panel" id="fakeVideoInviteCard" data-panel="fakeVideoInviteCard">
+          <div class="section-title">
+            <p class="eyebrow">Fake Video Invite Card</p>
+            <h2>下发假视频邀请卡</h2>
+          </div>
+
+          <form id="fakeVideoInviteCardForm" class="form">
+            <div class="form-grid">
+              <label class="field">
+                <span>user_uuid</span>
+                <input id="fakeVideoUserUuid" name="userUuid" autocomplete="off" placeholder="请输入user_uuid" required>
+              </label>
+
+              <label class="field">
+                <span>streamer_uuid</span>
+                <input id="fakeVideoStreamerUuid" name="streamerUuid" autocomplete="off" placeholder="请输入streamer_uuid" required>
+              </label>
+            </div>
+
+            <button id="fakeVideoInviteCardButton" class="primary-button" type="submit">发送假视频邀请卡</button>
+          </form>
+
+          <div id="fakeVideoInviteCardResult" class="empty-state query-result">暂无执行记录</div>
+        </section>
+
         <section class="panel operation-panel tool-panel placeholder-panel" id="freeOneMinuteCall" data-panel="freeOneMinuteCall">
           <div class="section-title">
             <p class="eyebrow">Free One Minute</p>
-            <h2>免费一分钟才发</h2>
+            <h2>免费一分钟通话</h2>
           </div>
 
           <form id="freeOneMinuteCallForm" class="form">
@@ -280,7 +309,7 @@
 
           <form id="iosPackageForm" class="form">
             <label class="field">
-              <span>app_name</span>
+              <span></span>
               <input id="iosPackageAppName" name="app_name" autocomplete="off" placeholder="请输入app_name" required>
             </label>
 
@@ -317,7 +346,7 @@
           <form id="auditStatusForm" class="form">
             <div class="form-grid">
               <label class="field">
-                <span>appname</span>
+                <span>Appname</span>
                 <input id="auditAppName" name="appname" autocomplete="off" placeholder="请输入appname" required>
               </label>
 
@@ -338,6 +367,6 @@
       </main>
     </div>
 
-    <script src="/app.js?v=20260611-content-subtabs" type="module"></script>
+    <script src="/app.js?v=20260622-video-labels" type="module"></script>
   </body>
 </html>

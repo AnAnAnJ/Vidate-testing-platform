@@ -39,6 +39,11 @@ const inviteCardStreamerIdInput = document.querySelector("#inviteCardStreamerId"
 const inviteCardStreamerTokenInput = document.querySelector("#inviteCardStreamerToken");
 const videoInviteCardButton = document.querySelector("#videoInviteCardButton");
 const videoInviteCardResult = document.querySelector("#videoInviteCardResult");
+const fakeVideoInviteCardForm = document.querySelector("#fakeVideoInviteCardForm");
+const fakeVideoUserUuidInput = document.querySelector("#fakeVideoUserUuid");
+const fakeVideoStreamerUuidInput = document.querySelector("#fakeVideoStreamerUuid");
+const fakeVideoInviteCardButton = document.querySelector("#fakeVideoInviteCardButton");
+const fakeVideoInviteCardResult = document.querySelector("#fakeVideoInviteCardResult");
 const freeOneMinuteCallForm = document.querySelector("#freeOneMinuteCallForm");
 const freeOneMinuteUserIdInput = document.querySelector("#freeOneMinuteUserId");
 const freeOneMinuteButton = document.querySelector("#freeOneMinuteButton");
@@ -143,6 +148,33 @@ function renderActionError(container, message) {
 function renderActionMessage(container, message, className = "message-info") {
   container.className = `empty-state query-result ${className}`;
   container.textContent = message;
+}
+
+function parseUserIds(value) {
+  const tokens = String(value ?? "")
+    .split(/[,\n\r\t ，]+/)
+    .map((token) => token.trim())
+    .filter(Boolean);
+
+  if (tokens.length === 0) {
+    throw new Error("请输入uid");
+  }
+
+  if (tokens.length > 200) {
+    throw new Error("一次最多提交 200 个 UID");
+  }
+
+  for (const token of tokens) {
+    if (!/^\d{1,18}$/.test(token)) {
+      throw new Error("UID 只能包含数字，多个 UID 可用逗号或换行分隔");
+    }
+  }
+
+  return tokens;
+}
+
+function isValidUuid(value) {
+  return /^[A-Za-z0-9_-]{1,128}$/.test(String(value ?? "").trim());
 }
 
 function createResultCell(label, value) {
@@ -319,27 +351,46 @@ function renderSayhiCountSuccess(payload) {
   sayhiCountResult.replaceChildren(summary, table);
 }
 
-function renderMemberSubscriptionResult(status, duration, reason = "") {
-  const row = document.createElement("div");
+function renderMemberSubscriptionBatch(payload, fallbackUserIds, fallbackDuration, fallbackReason = "") {
+  const results = Array.isArray(payload?.results) && payload.results.length > 0
+    ? payload.results
+    : fallbackUserIds.map((userId) => ({
+      userId,
+      duration: fallbackDuration,
+      ok: false,
+      error: fallbackReason || "执行失败"
+    }));
+  const summary = document.createElement("div");
+  const table = createHorizontalTable(
+    ["UID", "开通状态", "开通时长", "失败原因"],
+    results.map((item) => [
+      item.userId,
+      item.ok ? "成功" : "失败",
+      `${item.duration ?? payload?.duration ?? fallbackDuration} 秒`,
+      item.error || "-"
+    ]),
+    "member-subscription-table"
+  );
+  const successCount = payload?.successCount ?? results.filter((item) => item.ok).length;
+  const failureCount = payload?.failureCount ?? results.filter((item) => !item.ok).length;
 
   memberSubscriptionResult.className = "result-grid";
-  row.className = "result-row member-result-row";
-
-  row.append(
-    createResultCell("开通状态", status),
-    createResultCell("开通时长", `${duration} 秒`)
+  summary.className = "result-summary";
+  summary.append(
+    Object.assign(document.createElement("span"), { textContent: `总数 ${results.length}` }),
+    Object.assign(document.createElement("span"), { textContent: `成功 ${successCount}` }),
+    Object.assign(document.createElement("span"), { textContent: `失败 ${failureCount}` })
   );
-  appendFailureReason(row, reason);
 
-  memberSubscriptionResult.replaceChildren(row);
+  memberSubscriptionResult.replaceChildren(summary, table);
 }
 
-function renderMemberSubscriptionSuccess(payload) {
-  renderMemberSubscriptionResult("成功", payload.duration);
+function renderMemberSubscriptionSuccess(payload, userIds, duration) {
+  renderMemberSubscriptionBatch(payload, userIds, duration);
 }
 
-function renderMemberSubscriptionError(duration, reason) {
-  renderMemberSubscriptionResult("失败", duration || "未提交", reason);
+function renderMemberSubscriptionError(userIds, duration, reason) {
+  renderMemberSubscriptionBatch(null, userIds, duration || "未提交", reason);
 }
 
 function canRunMemberSubscription() {
@@ -348,6 +399,10 @@ function canRunMemberSubscription() {
 
 function canRunVideoInviteCard() {
   return Boolean(runtimeConfig?.configured && runtimeConfig.inviteCard?.configured);
+}
+
+function canRunFakeVideoInviteCard() {
+  return Boolean(runtimeConfig?.fakeVideoInviteCard?.configured);
 }
 
 function renderVideoInviteCardResult(status, userId, streamerId, reason = "") {
@@ -363,6 +418,26 @@ function renderVideoInviteCardResult(status, userId, streamerId, reason = "") {
   appendFailureReason(row, reason);
 
   videoInviteCardResult.replaceChildren(row);
+}
+
+function renderFakeVideoInviteCardResult(status, userUuid, streamerUuid, httpStatus = "", reason = "") {
+  const row = document.createElement("div");
+
+  fakeVideoInviteCardResult.className = "result-grid";
+  row.className = "result-row video-invite-result-row";
+  row.append(
+    createResultCell("发送状态", status),
+    createResultCell("user_uuid", userUuid || "未提交"),
+    createResultCell("streamer_uuid", streamerUuid || "未提交")
+  );
+
+  if (httpStatus) {
+    row.append(createResultCell("接口状态", httpStatus));
+  }
+
+  appendFailureReason(row, reason);
+
+  fakeVideoInviteCardResult.replaceChildren(row);
 }
 
 function renderFreeOneMinuteResult(status, userId, reason = "") {
@@ -564,6 +639,7 @@ async function loadRuntimeConfig() {
     anchorPasswordButton.disabled = false;
     memberSubscriptionButton.disabled = !runtimeConfig.memberEvent?.configured;
     videoInviteCardButton.disabled = !runtimeConfig.inviteCard?.configured;
+    fakeVideoInviteCardButton.disabled = !runtimeConfig.fakeVideoInviteCard?.configured;
 
     if (!runtimeConfig.memberEvent?.configured) {
       renderActionMessage(
@@ -581,6 +657,14 @@ async function loadRuntimeConfig() {
       );
     }
 
+    if (!runtimeConfig.fakeVideoInviteCard?.configured) {
+      renderActionMessage(
+        fakeVideoInviteCardResult,
+        `缺少 ${runtimeConfig.fakeVideoInviteCard?.missingKeys.join(", ")}，无法发送假视频邀请卡`,
+        "message-warn"
+      );
+    }
+
     return;
   }
 
@@ -594,9 +678,17 @@ async function loadRuntimeConfig() {
   anchorPasswordButton.disabled = true;
   memberSubscriptionButton.disabled = true;
   videoInviteCardButton.disabled = true;
+  fakeVideoInviteCardButton.disabled = !runtimeConfig.fakeVideoInviteCard?.configured;
   renderActionMessage(memberSubscriptionResult, `缺少 ${runtimeConfig.missingKeys.join(", ")}，无法开通会员`, "message-warn");
   renderActionMessage(sayhiCountResult, `缺少 ${runtimeConfig.missingKeys.join(", ")}，无法更新sayhi次数`, "message-warn");
   renderActionMessage(videoInviteCardResult, `缺少 ${runtimeConfig.missingKeys.join(", ")}，无法下发邀请卡`, "message-warn");
+  if (!runtimeConfig.fakeVideoInviteCard?.configured) {
+    renderActionMessage(
+      fakeVideoInviteCardResult,
+      `缺少 ${runtimeConfig.fakeVideoInviteCard?.missingKeys.join(", ")}，无法发送假视频邀请卡`,
+      "message-warn"
+    );
+  }
   renderActionMessage(freeOneMinuteResult, `缺少 ${runtimeConfig.missingKeys.join(", ")}，无法刷新免费一分钟`, "message-warn");
   renderActionMessage(streamerPpvAuditResult, `缺少 ${runtimeConfig.missingKeys.join(", ")}，无法执行主播pp审核`, "message-warn");
   renderActionMessage(anchorPasswordResult, `缺少 ${runtimeConfig.missingKeys.join(", ")}，无法设置主播账户密码`, "message-warn");
@@ -804,11 +896,14 @@ deleteSayhiForm.addEventListener("submit", async (event) => {
 memberSubscriptionForm.addEventListener("submit", async (event) => {
   event.preventDefault();
 
-  const userId = memberUserIdInput.value.trim();
+  const uidText = memberUserIdInput.value.trim();
   const duration = memberDurationInput.value.trim();
+  let userIds = [];
 
-  if (!/^\d{1,18}$/.test(userId)) {
-    renderActionError(memberSubscriptionResult, "UID 只能包含数字");
+  try {
+    userIds = parseUserIds(uidText);
+  } catch (error) {
+    renderActionError(memberSubscriptionResult, error.message);
     memberUserIdInput.focus();
     return;
   }
@@ -829,7 +924,7 @@ memberSubscriptionForm.addEventListener("submit", async (event) => {
     return;
   }
 
-  const confirmed = window.confirm(`确认给 UID ${userId} 开通 ${duration} 秒会员？`);
+  const confirmed = window.confirm(`确认给 ${userIds.length} 个 UID 开通 ${duration} 秒会员？\n${userIds.join(", ")}`);
 
   if (!confirmed) {
     return;
@@ -846,7 +941,7 @@ memberSubscriptionForm.addEventListener("submit", async (event) => {
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        userId,
+        uid: userIds.join(","),
         duration,
         confirm: true
       })
@@ -857,9 +952,9 @@ memberSubscriptionForm.addEventListener("submit", async (event) => {
       throw new Error(payload.error || "执行失败");
     }
 
-    renderMemberSubscriptionSuccess(payload);
+    renderMemberSubscriptionSuccess(payload, userIds, duration);
   } catch (error) {
-    renderMemberSubscriptionError(duration, error.message);
+    renderMemberSubscriptionError(userIds, duration, error.message);
   } finally {
     memberSubscriptionButton.disabled = !canRunMemberSubscription();
     memberSubscriptionButton.textContent = "开通会员";
@@ -996,6 +1091,69 @@ videoInviteCardForm.addEventListener("submit", async (event) => {
   } finally {
     videoInviteCardButton.disabled = !canRunVideoInviteCard();
     videoInviteCardButton.textContent = "下发邀请卡";
+  }
+});
+
+fakeVideoInviteCardForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+
+  const userUuid = fakeVideoUserUuidInput.value.trim();
+  const streamerUuid = fakeVideoStreamerUuidInput.value.trim();
+
+  if (!isValidUuid(userUuid)) {
+    renderActionError(fakeVideoInviteCardResult, "user_uuid 只能包含字母、数字、下划线或中划线，长度不能超过 128");
+    fakeVideoUserUuidInput.focus();
+    return;
+  }
+
+  if (!isValidUuid(streamerUuid)) {
+    renderActionError(fakeVideoInviteCardResult, "streamer_uuid 只能包含字母、数字、下划线或中划线，长度不能超过 128");
+    fakeVideoStreamerUuidInput.focus();
+    return;
+  }
+
+  if (!runtimeConfig.fakeVideoInviteCard?.configured) {
+    renderActionError(
+      fakeVideoInviteCardResult,
+      `缺少 ${runtimeConfig.fakeVideoInviteCard?.missingKeys.join(", ")}，无法发送假视频邀请卡`
+    );
+    return;
+  }
+
+  const confirmed = window.confirm(`确认发送假视频邀请卡？\nuser_uuid: ${userUuid}\nstreamer_uuid: ${streamerUuid}`);
+
+  if (!confirmed) {
+    return;
+  }
+
+  fakeVideoInviteCardButton.disabled = true;
+  fakeVideoInviteCardButton.textContent = "执行中";
+  renderActionMessage(fakeVideoInviteCardResult, "正在执行");
+
+  try {
+    const response = await fetch("/api/fake-video-invite-card/send", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        userUuid,
+        streamerUuid,
+        confirm: true
+      })
+    });
+    const payload = await response.json();
+
+    if (!response.ok) {
+      throw new Error(payload.error || "执行失败");
+    }
+
+    renderFakeVideoInviteCardResult("成功", payload.userUuid, payload.streamerUuid, `HTTP ${payload.delivery?.httpStatus ?? "-"}`);
+  } catch (error) {
+    renderFakeVideoInviteCardResult("失败", userUuid, streamerUuid, "", error.message);
+  } finally {
+    fakeVideoInviteCardButton.disabled = !canRunFakeVideoInviteCard();
+    fakeVideoInviteCardButton.textContent = "发送假视频邀请卡";
   }
 });
 

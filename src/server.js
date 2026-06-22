@@ -18,7 +18,7 @@ import { config } from "./config.js";
 import { deleteSayhiData, getSayhiQueryInfo, querySayhiRecords } from "./mongo.js";
 import { queryIosPackageStatus } from "./appPackage.js";
 import { assertMemberEventConfigured, notifyMemberBecameMember } from "./memberEvent.js";
-import { assertInviteCardConfigured, sendVideoInviteCard } from "./inviteCard.js";
+import { assertInviteCardConfigured, sendFakeVideoInviteCard, sendVideoInviteCard } from "./inviteCard.js";
 
 const app = express();
 const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
@@ -36,6 +36,32 @@ function normalizeUserId(value) {
   }
 
   return userId;
+}
+
+function normalizeUserIds(value) {
+  const rawValue = Array.isArray(value) ? value.join(",") : value;
+  const userIds = String(rawValue ?? "")
+    .split(/[,\n\r\t ，]+/)
+    .map((userId) => userId.trim())
+    .filter(Boolean);
+
+  if (userIds.length === 0) {
+    throw Object.assign(new Error("请输入uid"), {
+      statusCode: 400
+    });
+  }
+
+  if (userIds.length > 200) {
+    throw Object.assign(new Error("一次最多提交 200 个 UID"), {
+      statusCode: 400
+    });
+  }
+
+  for (const userId of userIds) {
+    normalizeUserId(userId);
+  }
+
+  return userIds;
 }
 
 function normalizeBalance(value) {
@@ -281,15 +307,44 @@ app.post("/api/member-subscription/activate", async (request, response, next) =>
 
     assertMemberEventConfigured();
 
-    const userId = normalizeUserId(request.body?.userId);
+    const userIds = normalizeUserIds(request.body?.uid ?? request.body?.userId ?? request.body?.uids);
     const duration = normalizeDuration(request.body?.duration);
-    const result = await activateMemberSubscription(userId, duration);
-    const callback = await notifyMemberBecameMember(userId);
+    const results = [];
+
+    for (const userId of userIds) {
+      try {
+        const result = await activateMemberSubscription(userId, duration);
+        const callback = await notifyMemberBecameMember(userId);
+
+        results.push({
+          ok: true,
+          ...result,
+          callback
+        });
+      } catch (error) {
+        results.push({
+          ok: false,
+          userId,
+          duration,
+          error: error.message || "执行失败"
+        });
+      }
+    }
+
+    const successCount = results.filter((item) => item.ok).length;
+    const failureCount = results.length - successCount;
+    const firstSuccess = results.find((item) => item.ok);
 
     response.json({
-      ok: true,
-      ...result,
-      callback
+      ok: failureCount === 0,
+      userId: firstSuccess?.userId ?? userIds[0],
+      duration,
+      totalCount: userIds.length,
+      successCount,
+      failureCount,
+      results,
+      result: firstSuccess?.result ?? null,
+      callback: firstSuccess?.callback ?? null
     });
   } catch (error) {
     next(error);
@@ -317,6 +372,29 @@ app.post("/api/video-invite-card/send", async (request, response, next) => {
       userId: prepared.userId,
       streamerId: prepared.streamerId,
       result: prepared.result,
+      delivery
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/fake-video-invite-card/send", async (request, response, next) => {
+  try {
+    if (request.body?.confirm !== true) {
+      throw Object.assign(new Error("执行前必须确认发送操作"), {
+        statusCode: 400
+      });
+    }
+
+    const userUuid = normalizeUuid(request.body?.userUuid ?? request.body?.user_uuid);
+    const streamerUuid = normalizeUuid(request.body?.streamerUuid ?? request.body?.streamer_uuid);
+    const delivery = await sendFakeVideoInviteCard(userUuid, streamerUuid);
+
+    response.json({
+      ok: true,
+      userUuid,
+      streamerUuid,
       delivery
     });
   } catch (error) {
