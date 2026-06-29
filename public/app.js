@@ -44,6 +44,17 @@ const fakeVideoUserUuidInput = document.querySelector("#fakeVideoUserUuid");
 const fakeVideoStreamerUuidInput = document.querySelector("#fakeVideoStreamerUuid");
 const fakeVideoInviteCardButton = document.querySelector("#fakeVideoInviteCardButton");
 const fakeVideoInviteCardResult = document.querySelector("#fakeVideoInviteCardResult");
+const fakeVideoBehaviorDeleteForm = document.querySelector("#fakeVideoBehaviorDeleteForm");
+const fakeVideoBehaviorUserIdInput = document.querySelector("#fakeVideoBehaviorUserId");
+const fakeVideoBehaviorDeleteButton = document.querySelector("#fakeVideoBehaviorDeleteButton");
+const fakeVideoBehaviorDeleteResult = document.querySelector("#fakeVideoBehaviorDeleteResult");
+const sendTextMessageForm = document.querySelector("#sendTextMessageForm");
+const sendMessageFromUuidInput = document.querySelector("#sendMessageFromUuid");
+const sendMessageToUuidInput = document.querySelector("#sendMessageToUuid");
+const sendMessageConversationTypeInput = document.querySelector("#sendMessageConversationType");
+const sendMessageTextInput = document.querySelector("#sendMessageText");
+const sendTextMessageButton = document.querySelector("#sendTextMessageButton");
+const sendTextMessageResult = document.querySelector("#sendTextMessageResult");
 const freeOneMinuteCallForm = document.querySelector("#freeOneMinuteCallForm");
 const freeOneMinuteUserIdInput = document.querySelector("#freeOneMinuteUserId");
 const freeOneMinuteButton = document.querySelector("#freeOneMinuteButton");
@@ -89,6 +100,8 @@ function activateRoute(hash) {
   const route = hash.replace("#", "");
   const sayhiSubtabId = route.startsWith("sayhiData-") ? route.replace("sayhiData-", "") : "";
   const walletSubtabId = route.startsWith("walletOperation-") ? route.replace("walletOperation-", "") : "";
+  const fakeVideoSubtabId = route.startsWith("fakeVideoInviteCard-") ? route.replace("fakeVideoInviteCard-", "") : "";
+  const sendMessageSubtabId = route.startsWith("sendMessage-") ? route.replace("sendMessage-", "") : "";
 
   if (walletSubtabId) {
     activateTab("walletOperation");
@@ -102,6 +115,18 @@ function activateRoute(hash) {
     return;
   }
 
+  if (fakeVideoSubtabId) {
+    activateTab("fakeVideoInviteCard");
+    activateSubtab(fakeVideoSubtabId);
+    return;
+  }
+
+  if (sendMessageSubtabId) {
+    activateTab("sendMessage");
+    activateSubtab(sendMessageSubtabId);
+    return;
+  }
+
   activateTab(route);
 
   if (!route || route === "walletOperation") {
@@ -111,6 +136,16 @@ function activateRoute(hash) {
 
   if (route === "sayhiData") {
     activateSubtab("querySayhi");
+    return;
+  }
+
+  if (route === "fakeVideoInviteCard") {
+    activateSubtab("sendFakeVideoInviteCard");
+    return;
+  }
+
+  if (route === "sendMessage") {
+    activateSubtab("sendTextMessage");
   }
 }
 
@@ -157,16 +192,16 @@ function parseUserIds(value) {
     .filter(Boolean);
 
   if (tokens.length === 0) {
-    throw new Error("请输入uid");
+    throw new Error("请输入用户id");
   }
 
   if (tokens.length > 200) {
-    throw new Error("一次最多提交 200 个 UID");
+    throw new Error("一次最多提交 200 个用户id");
   }
 
   for (const token of tokens) {
-    if (!/^\d{1,18}$/.test(token)) {
-      throw new Error("UID 只能包含数字，多个 UID 可用逗号或换行分隔");
+    if (!/^\d{1,32}$/.test(token)) {
+      throw new Error("用户id只能包含数字，多个用户id可用逗号或换行分隔");
     }
   }
 
@@ -405,6 +440,14 @@ function canRunFakeVideoInviteCard() {
   return Boolean(runtimeConfig?.fakeVideoInviteCard?.configured);
 }
 
+function canRunSendTextMessage() {
+  return Boolean(runtimeConfig?.neteaseMessage?.configured);
+}
+
+function canRunFakeVideoBehaviorDelete() {
+  return Boolean(runtimeConfig?.sayhiQuery?.mongoConfigured);
+}
+
 function renderVideoInviteCardResult(status, userId, streamerId, reason = "") {
   const row = document.createElement("div");
 
@@ -438,6 +481,67 @@ function renderFakeVideoInviteCardResult(status, userUuid, streamerUuid, httpSta
   appendFailureReason(row, reason);
 
   fakeVideoInviteCardResult.replaceChildren(row);
+}
+
+function renderFakeVideoBehaviorDeleteResult(status, userId, deletedCount, reason = "") {
+  const row = document.createElement("div");
+
+  fakeVideoBehaviorDeleteResult.className = "result-grid";
+  row.className = "result-row video-invite-result-row";
+  row.append(
+    createResultCell("删除状态", status),
+    createResultCell("user_id", userId || "未提交"),
+    createResultCell("删除数量", deletedCount)
+  );
+  appendFailureReason(row, reason);
+
+  fakeVideoBehaviorDeleteResult.replaceChildren(row);
+}
+
+function renderSendTextMessageResult(
+  status,
+  fromUuid,
+  conversationType,
+  toUuid,
+  httpStatus = "",
+  curTime = "",
+  businessCode = "",
+  businessMessage = "",
+  responseText = "",
+  reason = ""
+) {
+  const row = document.createElement("div");
+
+  sendTextMessageResult.className = "result-grid";
+  row.className = "result-row streamer-pp-result-row";
+  row.append(
+    createResultCell("发送状态", status),
+    createResultCell("发送方UUID", fromUuid || "未提交"),
+    createResultCell("会话类型", conversationType || "1"),
+    createResultCell("接收方UUID", toUuid || "未提交")
+  );
+
+  if (httpStatus) {
+    row.append(createResultCell("接口状态", httpStatus));
+  }
+
+  if (curTime) {
+    row.append(createResultCell("CurTime", curTime));
+  }
+
+  if (businessCode) {
+    row.append(createResultCell("业务码", businessCode));
+  }
+
+  if (businessMessage) {
+    row.append(createResultCell("接口返回", businessMessage));
+  } else if (responseText) {
+    row.append(createResultCell("接口返回", responseText));
+  }
+
+  appendFailureReason(row, reason);
+
+  sendTextMessageResult.replaceChildren(row);
 }
 
 function renderFreeOneMinuteResult(status, userId, reason = "") {
@@ -510,7 +614,7 @@ function renderSayhiQuerySuccess(payload) {
   sayhiQueryResult.replaceChildren(summary, recordList);
 }
 
-function renderDeleteSayhiResult(status, userId, deletedCount, reason = "") {
+function renderDeleteSayhiResult(status, userId, uuid, deletedCount, reason = "") {
   const row = document.createElement("div");
 
   deleteSayhiResult.className = "result-grid";
@@ -518,6 +622,7 @@ function renderDeleteSayhiResult(status, userId, deletedCount, reason = "") {
   row.append(
     createResultCell("删除状态", status),
     createResultCell("user_id", userId || "未提交"),
+    createResultCell("uuid", uuid || "未识别"),
     createResultCell("删除数量", deletedCount)
   );
   appendFailureReason(row, reason);
@@ -621,11 +726,14 @@ async function loadRuntimeConfig() {
   if (!runtimeConfig.sayhiQuery?.mongoConfigured) {
     querySayhiButton.disabled = true;
     deleteSayhiButton.disabled = true;
+    fakeVideoBehaviorDeleteButton.disabled = true;
     renderSayhiQueryMessage(`缺少 ${runtimeConfig.sayhiQuery?.missingMongoKeys.join(", ")}，无法执行查询`, "message-warn");
     renderActionMessage(deleteSayhiResult, `缺少 ${runtimeConfig.sayhiQuery?.missingMongoKeys.join(", ")}，无法删除sayhi数据`, "message-warn");
+    renderActionMessage(fakeVideoBehaviorDeleteResult, `缺少 ${runtimeConfig.sayhiQuery?.missingMongoKeys.join(", ")}，无法删除假视频下发`, "message-warn");
   } else {
     querySayhiButton.disabled = false;
     deleteSayhiButton.disabled = false;
+    fakeVideoBehaviorDeleteButton.disabled = false;
   }
 
   if (runtimeConfig.configured) {
@@ -640,6 +748,8 @@ async function loadRuntimeConfig() {
     memberSubscriptionButton.disabled = !runtimeConfig.memberEvent?.configured;
     videoInviteCardButton.disabled = !runtimeConfig.inviteCard?.configured;
     fakeVideoInviteCardButton.disabled = !runtimeConfig.fakeVideoInviteCard?.configured;
+    fakeVideoBehaviorDeleteButton.disabled = !canRunFakeVideoBehaviorDelete();
+    sendTextMessageButton.disabled = !canRunSendTextMessage();
 
     if (!runtimeConfig.memberEvent?.configured) {
       renderActionMessage(
@@ -665,6 +775,14 @@ async function loadRuntimeConfig() {
       );
     }
 
+    if (!runtimeConfig.neteaseMessage?.configured) {
+      renderActionMessage(
+        sendTextMessageResult,
+        `缺少 ${runtimeConfig.neteaseMessage?.missingKeys.join(", ")}，无法发送文本消息`,
+        "message-warn"
+      );
+    }
+
     return;
   }
 
@@ -679,6 +797,8 @@ async function loadRuntimeConfig() {
   memberSubscriptionButton.disabled = true;
   videoInviteCardButton.disabled = true;
   fakeVideoInviteCardButton.disabled = !runtimeConfig.fakeVideoInviteCard?.configured;
+  fakeVideoBehaviorDeleteButton.disabled = !canRunFakeVideoBehaviorDelete();
+  sendTextMessageButton.disabled = !canRunSendTextMessage();
   renderActionMessage(memberSubscriptionResult, `缺少 ${runtimeConfig.missingKeys.join(", ")}，无法开通会员`, "message-warn");
   renderActionMessage(sayhiCountResult, `缺少 ${runtimeConfig.missingKeys.join(", ")}，无法更新sayhi次数`, "message-warn");
   renderActionMessage(videoInviteCardResult, `缺少 ${runtimeConfig.missingKeys.join(", ")}，无法下发邀请卡`, "message-warn");
@@ -686,6 +806,13 @@ async function loadRuntimeConfig() {
     renderActionMessage(
       fakeVideoInviteCardResult,
       `缺少 ${runtimeConfig.fakeVideoInviteCard?.missingKeys.join(", ")}，无法发送假视频邀请卡`,
+      "message-warn"
+    );
+  }
+  if (!runtimeConfig.neteaseMessage?.configured) {
+    renderActionMessage(
+      sendTextMessageResult,
+      `缺少 ${runtimeConfig.neteaseMessage?.missingKeys.join(", ")}，无法发送文本消息`,
       "message-warn"
     );
   }
@@ -701,8 +828,8 @@ form.addEventListener("submit", async (event) => {
   const userId = userIdInput.value.trim();
   const balance = balanceInput.value.trim();
 
-  if (!/^\d{1,18}$/.test(userId)) {
-    renderError("UID 只能包含数字");
+  if (!/^\d{1,32}$/.test(userId)) {
+    renderError("用户id只能包含数字");
     userIdInput.focus();
     return;
   }
@@ -756,8 +883,8 @@ walletClearForm.addEventListener("submit", async (event) => {
 
   const userId = clearWalletUserIdInput.value.trim();
 
-  if (!/^\d{1,18}$/.test(userId)) {
-    renderError("UID 只能包含数字");
+  if (!/^\d{1,32}$/.test(userId)) {
+    renderError("用户id只能包含数字");
     clearWalletUserIdInput.focus();
     return;
   }
@@ -809,8 +936,8 @@ sayhiQueryForm.addEventListener("submit", async (event) => {
 
   const userId = sayhiQueryUserIdInput.value.trim();
 
-  if (!/^\d{1,18}$/.test(userId)) {
-    renderSayhiQueryError("UID 只能包含数字");
+  if (!/^\d{1,32}$/.test(userId)) {
+    renderSayhiQueryError("用户id只能包含数字");
     sayhiQueryUserIdInput.focus();
     return;
   }
@@ -846,8 +973,8 @@ deleteSayhiForm.addEventListener("submit", async (event) => {
 
   const userId = deleteSayhiUserIdInput.value.trim();
 
-  if (!/^\d{1,18}$/.test(userId)) {
-    renderActionError(deleteSayhiResult, "user_id 只能包含数字");
+  if (!/^\d{1,32}$/.test(userId)) {
+    renderActionError(deleteSayhiResult, "用户id只能包含数字");
     deleteSayhiUserIdInput.focus();
     return;
   }
@@ -884,9 +1011,9 @@ deleteSayhiForm.addEventListener("submit", async (event) => {
       throw new Error(payload.error || "执行失败");
     }
 
-    renderDeleteSayhiResult("成功", payload.userId, payload.totalDeleted);
+    renderDeleteSayhiResult("成功", payload.userId, payload.uuid, payload.totalDeleted);
   } catch (error) {
-    renderDeleteSayhiResult("失败", userId, 0, error.message);
+    renderDeleteSayhiResult("失败", userId, "", 0, error.message);
   } finally {
     deleteSayhiButton.disabled = !runtimeConfig.sayhiQuery?.mongoConfigured;
     deleteSayhiButton.textContent = "删除sayhi数据";
@@ -967,8 +1094,8 @@ sayhiCountForm.addEventListener("submit", async (event) => {
   const userId = sayhiCountUserIdInput.value.trim();
   const count = sayhiCountInput.value.trim();
 
-  if (!/^\d{1,18}$/.test(userId)) {
-    renderActionError(sayhiCountResult, "UID 只能包含数字");
+  if (!/^\d{1,32}$/.test(userId)) {
+    renderActionError(sayhiCountResult, "用户id只能包含数字");
     sayhiCountUserIdInput.focus();
     return;
   }
@@ -1028,14 +1155,14 @@ videoInviteCardForm.addEventListener("submit", async (event) => {
   const streamerId = inviteCardStreamerIdInput.value.trim();
   const streamerToken = inviteCardStreamerTokenInput.value.trim();
 
-  if (!/^\d{1,18}$/.test(userId)) {
-    renderActionError(videoInviteCardResult, "用户 UID 只能包含数字");
+  if (!/^\d{1,32}$/.test(userId)) {
+    renderActionError(videoInviteCardResult, "用户id只能包含数字");
     inviteCardUserIdInput.focus();
     return;
   }
 
-  if (!/^\d{1,18}$/.test(streamerId)) {
-    renderActionError(videoInviteCardResult, "主播 UID 只能包含数字");
+  if (!/^\d{1,32}$/.test(streamerId)) {
+    renderActionError(videoInviteCardResult, "用户id只能包含数字");
     inviteCardStreamerIdInput.focus();
     return;
   }
@@ -1157,13 +1284,163 @@ fakeVideoInviteCardForm.addEventListener("submit", async (event) => {
   }
 });
 
+fakeVideoBehaviorDeleteForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+
+  const userId = fakeVideoBehaviorUserIdInput.value.trim();
+
+  if (!/^\d{1,32}$/.test(userId)) {
+    renderActionError(fakeVideoBehaviorDeleteResult, "用户id只能包含数字");
+    fakeVideoBehaviorUserIdInput.focus();
+    return;
+  }
+
+  if (!canRunFakeVideoBehaviorDelete()) {
+    renderActionError(
+      fakeVideoBehaviorDeleteResult,
+      `缺少 ${runtimeConfig.sayhiQuery?.missingMongoKeys.join(", ")}，无法删除假视频下发`
+    );
+    return;
+  }
+
+  const confirmed = window.confirm(`确认删除 user_id ${userId} 的假视频下发数据？`);
+
+  if (!confirmed) {
+    return;
+  }
+
+  fakeVideoBehaviorDeleteButton.disabled = true;
+  fakeVideoBehaviorDeleteButton.textContent = "执行中";
+  renderActionMessage(fakeVideoBehaviorDeleteResult, "正在执行");
+
+  try {
+    const response = await fetch("/api/fake-video-invite-card/delete-behavior", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        userId,
+        confirm: true
+      })
+    });
+    const payload = await response.json();
+
+    if (!response.ok) {
+      throw new Error(payload.error || "执行失败");
+    }
+
+    renderFakeVideoBehaviorDeleteResult("成功", payload.userId, payload.totalDeleted);
+  } catch (error) {
+    renderFakeVideoBehaviorDeleteResult("失败", userId, 0, error.message);
+  } finally {
+    fakeVideoBehaviorDeleteButton.disabled = !canRunFakeVideoBehaviorDelete();
+    fakeVideoBehaviorDeleteButton.textContent = "删除假视频下发";
+  }
+});
+
+sendTextMessageForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+
+  const fromUuid = sendMessageFromUuidInput.value.trim();
+  const toUuid = sendMessageToUuidInput.value.trim();
+  const conversationType = sendMessageConversationTypeInput.value.trim() || "1";
+  const text = sendMessageTextInput.value.trim();
+
+  if (!isValidUuid(fromUuid)) {
+    renderActionError(sendTextMessageResult, "发送方 UUID 只能包含字母、数字、下划线或中划线，长度不能超过 128");
+    sendMessageFromUuidInput.focus();
+    return;
+  }
+
+  if (!isValidUuid(toUuid)) {
+    renderActionError(sendTextMessageResult, "接收方 UUID 只能包含字母、数字、下划线或中划线，长度不能超过 128");
+    sendMessageToUuidInput.focus();
+    return;
+  }
+
+  if (!/^\d{1,4}$/.test(conversationType)) {
+    renderActionError(sendTextMessageResult, "会话类型只能包含数字");
+    sendMessageConversationTypeInput.focus();
+    return;
+  }
+
+  if (text === "") {
+    renderActionError(sendTextMessageResult, "请输入文本消息内容");
+    sendMessageTextInput.focus();
+    return;
+  }
+
+  if (text.length > 1000) {
+    renderActionError(sendTextMessageResult, "文本消息内容不能超过 1000 个字符");
+    sendMessageTextInput.focus();
+    return;
+  }
+
+  if (!canRunSendTextMessage()) {
+    renderActionError(
+      sendTextMessageResult,
+      `缺少 ${runtimeConfig.neteaseMessage?.missingKeys.join(", ")}，无法发送文本消息`
+    );
+    return;
+  }
+
+  const confirmed = window.confirm(`确认发送文本消息？\n会话: ${fromUuid}|${conversationType}|${toUuid}`);
+
+  if (!confirmed) {
+    return;
+  }
+
+  sendTextMessageButton.disabled = true;
+  sendTextMessageButton.textContent = "执行中";
+  renderActionMessage(sendTextMessageResult, "正在执行");
+
+  try {
+    const response = await fetch("/api/messages/send-text", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        fromUuid,
+        conversationType,
+        toUuid,
+        text,
+        confirm: true
+      })
+    });
+    const payload = await response.json();
+
+    if (!response.ok) {
+      throw new Error(payload.error || "执行失败");
+    }
+
+    renderSendTextMessageResult(
+      "成功",
+      payload.fromUuid,
+      payload.conversationType,
+      payload.toUuid,
+      `HTTP ${payload.delivery?.httpStatus ?? "-"}`,
+      payload.delivery?.curTime ?? "",
+      payload.delivery?.businessCode ?? "",
+      payload.delivery?.businessMessage ?? "",
+      payload.delivery?.responseText ?? ""
+    );
+  } catch (error) {
+    renderSendTextMessageResult("失败", fromUuid, conversationType, toUuid, "", "", "", "", "", error.message);
+  } finally {
+    sendTextMessageButton.disabled = !canRunSendTextMessage();
+    sendTextMessageButton.textContent = "发送文本消息";
+  }
+});
+
 freeOneMinuteCallForm.addEventListener("submit", async (event) => {
   event.preventDefault();
 
   const userId = freeOneMinuteUserIdInput.value.trim();
 
-  if (!/^\d{1,18}$/.test(userId)) {
-    renderActionError(freeOneMinuteResult, "userid 只能包含数字");
+  if (!/^\d{1,32}$/.test(userId)) {
+    renderActionError(freeOneMinuteResult, "用户id只能包含数字");
     freeOneMinuteUserIdInput.focus();
     return;
   }
@@ -1220,8 +1497,8 @@ streamerPpvAuditForm.addEventListener("submit", async (event) => {
     300: "审核拒绝"
   }[status] ?? "未知";
 
-  if (!/^\d{1,18}$/.test(userId)) {
-    renderActionError(streamerPpvAuditResult, "主播 UID 只能包含数字");
+  if (!/^\d{1,32}$/.test(userId)) {
+    renderActionError(streamerPpvAuditResult, "用户id只能包含数字");
     streamerPpvUserIdInput.focus();
     return;
   }
@@ -1292,8 +1569,8 @@ anchorPasswordForm.addEventListener("submit", async (event) => {
 
   const userId = anchorPasswordUserIdInput.value.trim();
 
-  if (!/^\d{1,18}$/.test(userId)) {
-    renderActionError(anchorPasswordResult, "主播 UID 只能包含数字");
+  if (!/^\d{1,32}$/.test(userId)) {
+    renderActionError(anchorPasswordResult, "用户id只能包含数字");
     anchorPasswordUserIdInput.focus();
     return;
   }

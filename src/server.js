@@ -9,16 +9,18 @@ import {
   getVidateUserUuid,
   prepareVideoInviteCard,
   refreshFreeOneMinuteCall,
+  resolveVidateUserId,
   setAuditStatus,
   setAnchorPassword,
   setSayhiCount,
   setWalletBalances
 } from "./db.js";
 import { config } from "./config.js";
-import { deleteSayhiData, getSayhiQueryInfo, querySayhiRecords } from "./mongo.js";
+import { deleteFakeVideoBehaviorData, deleteSayhiData, getSayhiQueryInfo, querySayhiRecords } from "./mongo.js";
 import { queryIosPackageStatus } from "./appPackage.js";
 import { assertMemberEventConfigured, notifyMemberBecameMember } from "./memberEvent.js";
 import { assertInviteCardConfigured, sendFakeVideoInviteCard, sendVideoInviteCard } from "./inviteCard.js";
+import { assertNeteaseMessageConfigured, sendNeteaseTextMessage } from "./neteaseMessage.js";
 
 const app = express();
 const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
@@ -29,8 +31,8 @@ app.use(express.static(publicDir));
 function normalizeUserId(value) {
   const userId = String(value ?? "").trim();
 
-  if (!/^\d{1,18}$/.test(userId)) {
-    throw Object.assign(new Error("UID 只能包含数字"), {
+  if (!/^\d{1,32}$/.test(userId)) {
+    throw Object.assign(new Error("用户id只能包含数字"), {
       statusCode: 400
     });
   }
@@ -46,13 +48,13 @@ function normalizeUserIds(value) {
     .filter(Boolean);
 
   if (userIds.length === 0) {
-    throw Object.assign(new Error("请输入uid"), {
+    throw Object.assign(new Error("请输入用户id"), {
       statusCode: 400
     });
   }
 
   if (userIds.length > 200) {
-    throw Object.assign(new Error("一次最多提交 200 个 UID"), {
+    throw Object.assign(new Error("一次最多提交 200 个用户id"), {
       statusCode: 400
     });
   }
@@ -62,6 +64,21 @@ function normalizeUserIds(value) {
   }
 
   return userIds;
+}
+
+async function resolveUserIdInput(value) {
+  return resolveVidateUserId(normalizeUserId(value));
+}
+
+async function resolveUserIdsInput(value) {
+  const userIds = normalizeUserIds(value);
+  const resolvedUserIds = [];
+
+  for (const userId of userIds) {
+    resolvedUserIds.push(await resolveVidateUserId(userId));
+  }
+
+  return resolvedUserIds;
 }
 
 function normalizeBalance(value) {
@@ -172,6 +189,36 @@ function normalizeReviewCount(value) {
   return Number(countText);
 }
 
+function normalizeConversationType(value) {
+  const conversationType = String(value ?? "1").trim() || "1";
+
+  if (!/^\d{1,4}$/.test(conversationType)) {
+    throw Object.assign(new Error("会话类型只能包含数字"), {
+      statusCode: 400
+    });
+  }
+
+  return conversationType;
+}
+
+function normalizeMessageText(value) {
+  const text = String(value ?? "").trim();
+
+  if (text === "") {
+    throw Object.assign(new Error("请输入消息内容"), {
+      statusCode: 400
+    });
+  }
+
+  if (text.length > 1000) {
+    throw Object.assign(new Error("消息内容不能超过 1000 个字符"), {
+      statusCode: 400
+    });
+  }
+
+  return text;
+}
+
 app.get("/api/config", (_request, response) => {
   response.json(getPublicRuntimeConfig());
 });
@@ -186,7 +233,7 @@ app.get("/api/sayhi-records/query-info", (request, response, next) => {
 
 app.get("/api/sayhi-records", async (request, response, next) => {
   try {
-    const userId = normalizeUserId(request.query.userId ?? request.query.uid);
+    const userId = await resolveUserIdInput(request.query.userId ?? request.query.uid);
     const uuid = await getVidateUserUuid(userId);
     const result = await querySayhiRecords(uuid);
 
@@ -209,11 +256,13 @@ app.post("/api/sayhi-records/delete", async (request, response, next) => {
       });
     }
 
-    const userId = normalizeUserId(request.body?.userId);
-    const result = await deleteSayhiData(userId);
+    const userId = await resolveUserIdInput(request.body?.userId);
+    const uuid = await getVidateUserUuid(userId);
+    const result = await deleteSayhiData(uuid);
 
     response.json({
       ok: true,
+      userId,
       ...result
     });
   } catch (error) {
@@ -243,7 +292,7 @@ app.post("/api/wallets/set-balance", async (request, response, next) => {
       });
     }
 
-    const userId = normalizeUserId(request.body?.userId);
+    const userId = await resolveUserIdInput(request.body?.userId);
     const targetBalance = normalizeBalance(request.body?.balance);
     const result = await setWalletBalances(userId, targetBalance);
 
@@ -264,7 +313,7 @@ app.post("/api/wallets/clear-balance", async (request, response, next) => {
       });
     }
 
-    const userId = normalizeUserId(request.body?.userId);
+    const userId = await resolveUserIdInput(request.body?.userId);
     const result = await clearWalletBalances(userId);
 
     response.json({
@@ -284,7 +333,7 @@ app.post("/api/sayhi-count/set", async (request, response, next) => {
       });
     }
 
-    const userId = normalizeUserId(request.body?.userId);
+    const userId = await resolveUserIdInput(request.body?.userId);
     const count = normalizePositiveCount(request.body?.count);
     const result = await setSayhiCount(userId, count);
 
@@ -307,7 +356,7 @@ app.post("/api/member-subscription/activate", async (request, response, next) =>
 
     assertMemberEventConfigured();
 
-    const userIds = normalizeUserIds(request.body?.uid ?? request.body?.userId ?? request.body?.uids);
+    const userIds = await resolveUserIdsInput(request.body?.uid ?? request.body?.userId ?? request.body?.uids);
     const duration = normalizeDuration(request.body?.duration);
     const results = [];
 
@@ -361,8 +410,8 @@ app.post("/api/video-invite-card/send", async (request, response, next) => {
 
     assertInviteCardConfigured();
 
-    const userId = normalizeUserId(request.body?.userId);
-    const streamerId = normalizeUserId(request.body?.streamerId);
+    const userId = await resolveUserIdInput(request.body?.userId);
+    const streamerId = await resolveUserIdInput(request.body?.streamerId);
     const streamerToken = normalizeAuthToken(request.body?.streamerToken);
     const prepared = await prepareVideoInviteCard(userId, streamerId);
     const delivery = await sendVideoInviteCard(prepared.toUuid, streamerToken);
@@ -402,6 +451,60 @@ app.post("/api/fake-video-invite-card/send", async (request, response, next) => 
   }
 });
 
+app.post("/api/fake-video-invite-card/delete-behavior", async (request, response, next) => {
+  try {
+    if (request.body?.confirm !== true) {
+      throw Object.assign(new Error("执行前必须确认删除操作"), {
+        statusCode: 400
+      });
+    }
+
+    const userId = await resolveUserIdInput(request.body?.userId ?? request.body?.user_id);
+    const result = await deleteFakeVideoBehaviorData(userId);
+
+    response.json({
+      ok: true,
+      ...result
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/messages/send-text", async (request, response, next) => {
+  try {
+    if (request.body?.confirm !== true) {
+      throw Object.assign(new Error("执行前必须确认发送操作"), {
+        statusCode: 400
+      });
+    }
+
+    assertNeteaseMessageConfigured();
+
+    const fromUuid = normalizeUuid(request.body?.fromUuid ?? request.body?.from_uuid);
+    const toUuid = normalizeUuid(request.body?.toUuid ?? request.body?.to_uuid);
+    const conversationType = normalizeConversationType(request.body?.conversationType ?? request.body?.conversation_type);
+    const text = normalizeMessageText(request.body?.text);
+    const delivery = await sendNeteaseTextMessage({
+      fromUuid,
+      conversationType,
+      toUuid,
+      text
+    });
+
+    response.json({
+      ok: true,
+      fromUuid,
+      conversationType,
+      toUuid,
+      textLength: text.length,
+      delivery
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.post("/api/free-one-minute-call/refresh", async (request, response, next) => {
   try {
     if (request.body?.confirm !== true) {
@@ -410,7 +513,7 @@ app.post("/api/free-one-minute-call/refresh", async (request, response, next) =>
       });
     }
 
-    const userId = normalizeUserId(request.body?.userId);
+    const userId = await resolveUserIdInput(request.body?.userId);
     const result = await refreshFreeOneMinuteCall(userId);
 
     response.json({
@@ -430,7 +533,7 @@ app.post("/api/streamer-ppv/approve", async (request, response, next) => {
       });
     }
 
-    const userId = normalizeUserId(request.body?.userId);
+    const userId = await resolveUserIdInput(request.body?.userId);
     const status = normalizeStreamerPpvStatus(request.body?.status);
     const count = normalizeReviewCount(request.body?.count);
     const result = await approveStreamerPpv(userId, status, count);
@@ -452,7 +555,7 @@ app.post("/api/anchor-password/set", async (request, response, next) => {
       });
     }
 
-    const userId = normalizeUserId(request.body?.userId);
+    const userId = await resolveUserIdInput(request.body?.userId);
     const result = await setAnchorPassword(userId);
 
     response.json({
@@ -494,6 +597,7 @@ app.use((error, _request, response, _next) => {
   });
 });
 
-app.listen(config.port, () => {
-  console.log(`Test data platform listening on http://localhost:${config.port}`);
+app.listen(config.port, config.host, () => {
+  console.log(`Test data platform listening on http://${config.host}:${config.port}`);
+  console.log(`Local access: http://localhost:${config.port}`);
 });

@@ -63,35 +63,45 @@ export async function querySayhiRecords(uuid) {
   };
 }
 
-export async function deleteSayhiData(userId) {
+export async function deleteSayhiData(uuid) {
   const mongoClient = getClient();
 
   await mongoClient.connect();
 
-  const numericUserId = Number(userId);
   const database = mongoClient.db(config.mongo.database);
   const filter = {
-    user_id: {
-      $in: [numericUserId, String(userId)]
-    }
+    from_uuid: uuid
   };
-  const [strategyResult, recordResult] = await Promise.all([
-    database.collection(config.mongo.sayhiStrategyCollection).deleteMany(filter),
-    database.collection(config.mongo.sayhiCollection).deleteMany(filter)
-  ]);
+  const recordResult = await database.collection(config.mongo.sayhiCollection).deleteMany(filter);
 
   return {
-    userId,
-    totalDeleted: strategyResult.deletedCount + recordResult.deletedCount,
+    uuid,
+    totalDeleted: recordResult.deletedCount,
     results: [
-      {
-        name: "消息策略",
-        deletedCount: strategyResult.deletedCount
-      },
       {
         name: "sayhi记录",
         deletedCount: recordResult.deletedCount
       }
     ]
+  };
+}
+
+export async function deleteFakeVideoBehaviorData(userId) {
+  const mongoClient = getClient();
+
+  await mongoClient.connect();
+
+  const database = mongoClient.db(config.mongo.database);
+  const filter = {
+    user_id: {
+      $in: [Number(userId), String(userId)]
+    }
+  };
+  const result = await database.collection(config.mongo.fakeVideoBehaviorCollection).deleteMany(filter);
+
+  return {
+    userId,
+    collection: config.mongo.fakeVideoBehaviorCollection,
+    totalDeleted: result.deletedCount
   };
 }

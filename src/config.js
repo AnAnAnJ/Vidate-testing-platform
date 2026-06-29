@@ -43,6 +43,7 @@ function readBoolean(name, fallback = false) {
 }
 
 export const config = {
+  host: process.env.HOST ?? "0.0.0.0",
   port: readPositiveInteger("PORT", 3000),
   db: {
     host: process.env.DB_HOST ?? "10.10.12.20",
@@ -60,6 +61,7 @@ export const config = {
     tlsAllowInvalidCertificates: readBoolean("MONGO_TLS_ALLOW_INVALID_CERTIFICATES", false),
     sayhiCollection: process.env.MONGO_SAYHI_COLLECTION ?? "user_sayhi_record",
     sayhiStrategyCollection: process.env.MONGO_SAYHI_STRATEGY_COLLECTION ?? "user_message_strategy",
+    fakeVideoBehaviorCollection: process.env.MONGO_FAKE_VIDEO_BEHAVIOR_COLLECTION ?? "user_behavior_record",
     sayhiLimit: readPositiveInteger("SAYHI_QUERY_LIMIT", 50),
     sayhiSkip: readNonNegativeInteger("SAYHI_QUERY_SKIP", 0)
   },
@@ -77,6 +79,14 @@ export const config = {
   fakeVideoInviteCard: {
     url: process.env.FAKE_VIDEO_INVITE_CARD_URL ?? "https://test-api.vidatee.com/vidate/v1/fake_video/send_call_notify",
     timeoutMs: readPositiveInteger("FAKE_VIDEO_INVITE_CARD_TIMEOUT_MS", 10000)
+  },
+  neteaseMessage: {
+    baseUrl: process.env.NETEASE_MESSAGE_BASE_URL ?? "https://open-sg.yunxinapi.com",
+    appKey: process.env.NETEASE_APP_KEY ?? "424a76147467f73a24bd0e056d2b2214",
+    nonce: process.env.NETEASE_NONCE ?? "3f0b3053dfdd7618cb246c33a477b964",
+    appSecret: process.env.NETEASE_APP_SECRET,
+    checkSum: process.env.NETEASE_CHECKSUM ?? "aaafe4f96f129bdf22f802fb92c4843abb375064",
+    timeoutMs: readPositiveInteger("NETEASE_MESSAGE_TIMEOUT_MS", 10000)
   }
 };
 
@@ -141,4 +151,20 @@ export function getMissingFakeVideoInviteCardConfigKeys() {
   ]
     .filter(([, value]) => value === undefined || value === "")
     .map(([key]) => key);
+}
+
+export function getMissingNeteaseMessageConfigKeys() {
+  const missingKeys = [
+    ["NETEASE_MESSAGE_BASE_URL", config.neteaseMessage.baseUrl],
+    ["NETEASE_APP_KEY", config.neteaseMessage.appKey],
+    ["NETEASE_NONCE", config.neteaseMessage.nonce]
+  ]
+    .filter(([, value]) => value === undefined || value === "")
+    .map(([key]) => key);
+
+  if (!config.neteaseMessage.appSecret && !config.neteaseMessage.checkSum) {
+    missingKeys.push("NETEASE_APP_SECRET or NETEASE_CHECKSUM");
+  }
+
+  return missingKeys;
 }

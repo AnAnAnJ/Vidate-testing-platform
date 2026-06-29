@@ -6,6 +6,7 @@ import {
   getMissingInviteCardConfigKeys,
   getMissingMemberEventConfigKeys,
   getMissingMongoConfigKeys,
+  getMissingNeteaseMessageConfigKeys,
   walletTargets
 } from "./config.js";
 
@@ -361,11 +362,25 @@ async function readVidateUserUuid(connection, userId) {
     `SELECT CAST(${assertIdentifier(vidateUserTarget.uuidColumn)} AS CHAR) AS uuid`,
     `FROM ${tableReference(vidateUserTarget)}`,
     `WHERE ${assertIdentifier(vidateUserTarget.idColumn)} = ?`,
-    "LIMIT 1"
+    `ORDER BY ${assertIdentifier(vidateUserTarget.idColumn)} DESC`,
+    "LIMIT 10"
   ].join(" ");
 
   const [rows] = await connection.execute(sql, [userId]);
   return rows[0]?.uuid ?? null;
+}
+
+async function readVidateUserIdByUuid(connection, uuid) {
+  const sql = [
+    `SELECT CAST(${assertIdentifier(vidateUserTarget.idColumn)} AS CHAR) AS userId`,
+    `FROM ${tableReference(vidateUserTarget)}`,
+    `WHERE ${assertIdentifier(vidateUserTarget.uuidColumn)} = ?`,
+    `ORDER BY ${assertIdentifier(vidateUserTarget.idColumn)} DESC`,
+    "LIMIT 10"
+  ].join(" ");
+
+  const [rows] = await connection.execute(sql, [uuid]);
+  return rows[0]?.userId ?? null;
 }
 
 async function readFreeCallRefreshAt(connection, userId) {
@@ -574,6 +589,30 @@ export async function getVidateUserUuid(userId) {
     }
 
     return uuid;
+  } finally {
+    connection.release();
+  }
+}
+
+export async function resolveVidateUserId(userIdentifier) {
+  const value = String(userIdentifier ?? "").trim();
+
+  if (value.length <= 10) {
+    return value;
+  }
+
+  const connection = await getPool().getConnection();
+
+  try {
+    const userId = await readVidateUserIdByUuid(connection, value);
+
+    if (!userId) {
+      throw Object.assign(new Error("未找到用户 id"), {
+        statusCode: 404
+      });
+    }
+
+    return userId;
   } finally {
     connection.release();
   }
@@ -848,6 +887,10 @@ export function getPublicRuntimeConfig() {
     fakeVideoInviteCard: {
       configured: getMissingFakeVideoInviteCardConfigKeys().length === 0,
       missingKeys: getMissingFakeVideoInviteCardConfigKeys()
+    },
+    neteaseMessage: {
+      configured: getMissingNeteaseMessageConfigKeys().length === 0,
+      missingKeys: getMissingNeteaseMessageConfigKeys()
     }
   };
 }
