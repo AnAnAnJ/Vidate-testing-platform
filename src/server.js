@@ -19,8 +19,8 @@ import { config } from "./config.js";
 import { deleteFakeVideoBehaviorData, deleteSayhiData, getSayhiQueryInfo, querySayhiRecords } from "./mongo.js";
 import { queryIosPackageStatus } from "./appPackage.js";
 import { assertMemberEventConfigured, notifyMemberBecameMember } from "./memberEvent.js";
-import { assertInviteCardConfigured, sendFakeVideoInviteCard, sendVideoInviteCard } from "./inviteCard.js";
-import { assertNeteaseMessageConfigured, sendNeteaseTextMessage } from "./neteaseMessage.js";
+import { assertInviteCardConfigured, sendVideoInviteCard } from "./inviteCard.js";
+import { assertNeteaseMessageConfigured, sendNeteaseFakeVideoInviteCard, sendNeteaseTextMessage } from "./neteaseMessage.js";
 
 const app = express();
 const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
@@ -436,14 +436,17 @@ app.post("/api/fake-video-invite-card/send", async (request, response, next) => 
       });
     }
 
-    const userUuid = normalizeUuid(request.body?.userUuid ?? request.body?.user_uuid);
-    const streamerUuid = normalizeUuid(request.body?.streamerUuid ?? request.body?.streamer_uuid);
-    const delivery = await sendFakeVideoInviteCard(userUuid, streamerUuid);
+    const senderId = normalizeUuid(request.body?.senderId ?? request.body?.sender_id ?? request.body?.streamerUuid ?? request.body?.streamer_uuid);
+    const receiverId = normalizeUuid(request.body?.receiverId ?? request.body?.receiver_id ?? request.body?.userUuid ?? request.body?.user_uuid);
+    const delivery = await sendNeteaseFakeVideoInviteCard({
+      senderId,
+      receiverId
+    });
 
     response.json({
       ok: true,
-      userUuid,
-      streamerUuid,
+      senderId,
+      receiverId,
       delivery
     });
   } catch (error) {

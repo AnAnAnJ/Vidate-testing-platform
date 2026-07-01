@@ -463,19 +463,23 @@ function renderVideoInviteCardResult(status, userId, streamerId, reason = "") {
   videoInviteCardResult.replaceChildren(row);
 }
 
-function renderFakeVideoInviteCardResult(status, userUuid, streamerUuid, httpStatus = "", reason = "") {
+function renderFakeVideoInviteCardResult(status, senderId, receiverId, httpStatus = "", curTime = "", reason = "") {
   const row = document.createElement("div");
 
   fakeVideoInviteCardResult.className = "result-grid";
   row.className = "result-row video-invite-result-row";
   row.append(
     createResultCell("发送状态", status),
-    createResultCell("user_uuid", userUuid || "未提交"),
-    createResultCell("streamer_uuid", streamerUuid || "未提交")
+    createResultCell("发送方UUID", senderId || "未提交"),
+    createResultCell("接收方UUID", receiverId || "未提交")
   );
 
   if (httpStatus) {
     row.append(createResultCell("接口状态", httpStatus));
+  }
+
+  if (curTime) {
+    row.append(createResultCell("CurTime", curTime));
   }
 
   appendFailureReason(row, reason);
@@ -1224,17 +1228,17 @@ videoInviteCardForm.addEventListener("submit", async (event) => {
 fakeVideoInviteCardForm.addEventListener("submit", async (event) => {
   event.preventDefault();
 
-  const userUuid = fakeVideoUserUuidInput.value.trim();
-  const streamerUuid = fakeVideoStreamerUuidInput.value.trim();
+  const senderId = fakeVideoUserUuidInput.value.trim();
+  const receiverId = fakeVideoStreamerUuidInput.value.trim();
 
-  if (!isValidUuid(userUuid)) {
-    renderActionError(fakeVideoInviteCardResult, "user_uuid 只能包含字母、数字、下划线或中划线，长度不能超过 128");
+  if (!isValidUuid(senderId)) {
+    renderActionError(fakeVideoInviteCardResult, "发送方uuid只能包含字母、数字、下划线或中划线，长度不能超过 128");
     fakeVideoUserUuidInput.focus();
     return;
   }
 
-  if (!isValidUuid(streamerUuid)) {
-    renderActionError(fakeVideoInviteCardResult, "streamer_uuid 只能包含字母、数字、下划线或中划线，长度不能超过 128");
+  if (!isValidUuid(receiverId)) {
+    renderActionError(fakeVideoInviteCardResult, "接收方uuid只能包含字母、数字、下划线或中划线，长度不能超过 128");
     fakeVideoStreamerUuidInput.focus();
     return;
   }
@@ -1247,7 +1251,7 @@ fakeVideoInviteCardForm.addEventListener("submit", async (event) => {
     return;
   }
 
-  const confirmed = window.confirm(`确认发送假视频邀请卡？\nuser_uuid: ${userUuid}\nstreamer_uuid: ${streamerUuid}`);
+  const confirmed = window.confirm(`确认发送假视频邀请卡？\n发送方uuid: ${senderId}\n接收方uuid: ${receiverId}`);
 
   if (!confirmed) {
     return;
@@ -1264,8 +1268,8 @@ fakeVideoInviteCardForm.addEventListener("submit", async (event) => {
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        userUuid,
-        streamerUuid,
+        senderId,
+        receiverId,
         confirm: true
       })
     });
@@ -1275,9 +1279,15 @@ fakeVideoInviteCardForm.addEventListener("submit", async (event) => {
       throw new Error(payload.error || "执行失败");
     }
 
-    renderFakeVideoInviteCardResult("成功", payload.userUuid, payload.streamerUuid, `HTTP ${payload.delivery?.httpStatus ?? "-"}`);
+    renderFakeVideoInviteCardResult(
+      "成功",
+      payload.senderId,
+      payload.receiverId,
+      `HTTP ${payload.delivery?.httpStatus ?? "-"}`,
+      payload.delivery?.curTime ?? ""
+    );
   } catch (error) {
-    renderFakeVideoInviteCardResult("失败", userUuid, streamerUuid, "", error.message);
+    renderFakeVideoInviteCardResult("失败", senderId, receiverId, "", "", error.message);
   } finally {
     fakeVideoInviteCardButton.disabled = !canRunFakeVideoInviteCard();
     fakeVideoInviteCardButton.textContent = "发送假视频邀请卡";

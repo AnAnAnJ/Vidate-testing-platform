@@ -76,16 +76,10 @@ export const config = {
     clientId: process.env.INVITE_CARD_CLIENT_ID ?? "dev_a4972fc116bc84376ce4f2ecb1f48337",
     timeoutMs: readPositiveInteger("INVITE_CARD_TIMEOUT_MS", 10000)
   },
-  fakeVideoInviteCard: {
-    url: process.env.FAKE_VIDEO_INVITE_CARD_URL ?? "https://test-api.vidatee.com/vidate/v1/fake_video/send_call_notify",
-    timeoutMs: readPositiveInteger("FAKE_VIDEO_INVITE_CARD_TIMEOUT_MS", 10000)
-  },
   neteaseMessage: {
     baseUrl: process.env.NETEASE_MESSAGE_BASE_URL ?? "https://open-sg.yunxinapi.com",
-    appKey: process.env.NETEASE_APP_KEY ?? "424a76147467f73a24bd0e056d2b2214",
-    nonce: process.env.NETEASE_NONCE ?? "3f0b3053dfdd7618cb246c33a477b964",
+    appKey: process.env.NETEASE_APP_KEY,
     appSecret: process.env.NETEASE_APP_SECRET,
-    checkSum: process.env.NETEASE_CHECKSUM ?? "aaafe4f96f129bdf22f802fb92c4843abb375064",
     timeoutMs: readPositiveInteger("NETEASE_MESSAGE_TIMEOUT_MS", 10000)
   }
 };
@@ -146,25 +140,17 @@ export function getMissingInviteCardConfigKeys() {
 }
 
 export function getMissingFakeVideoInviteCardConfigKeys() {
-  return [
-    ["FAKE_VIDEO_INVITE_CARD_URL", config.fakeVideoInviteCard.url]
-  ]
-    .filter(([, value]) => value === undefined || value === "")
-    .map(([key]) => key);
+  return getMissingNeteaseMessageConfigKeys();
 }
 
 export function getMissingNeteaseMessageConfigKeys() {
   const missingKeys = [
     ["NETEASE_MESSAGE_BASE_URL", config.neteaseMessage.baseUrl],
     ["NETEASE_APP_KEY", config.neteaseMessage.appKey],
-    ["NETEASE_NONCE", config.neteaseMessage.nonce]
+    ["NETEASE_APP_SECRET", config.neteaseMessage.appSecret]
   ]
     .filter(([, value]) => value === undefined || value === "")
     .map(([key]) => key);
-
-  if (!config.neteaseMessage.appSecret && !config.neteaseMessage.checkSum) {
-    missingKeys.push("NETEASE_APP_SECRET or NETEASE_CHECKSUM");
-  }
 
   return missingKeys;
 }

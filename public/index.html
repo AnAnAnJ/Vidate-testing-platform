@@ -244,13 +244,13 @@
             <form id="fakeVideoInviteCardForm" class="form">
               <div class="form-grid">
                 <label class="field">
-                  <span>user_uuid</span>
-                  <input id="fakeVideoUserUuid" name="userUuid" autocomplete="off" placeholder="请输入user_uuid" required>
+                  <span>发送方 UUID</span>
+                  <input id="fakeVideoUserUuid" name="senderId" autocomplete="off" placeholder="请输入发送方uuid" required>
                 </label>
 
                 <label class="field">
-                  <span>streamer_uuid</span>
-                  <input id="fakeVideoStreamerUuid" name="streamerUuid" autocomplete="off" placeholder="请输入streamer_uuid" required>
+                  <span>接收方 UUID</span>
+                  <input id="fakeVideoStreamerUuid" name="receiverId" autocomplete="off" placeholder="请输入接收方uuid" required>
                 </label>
               </div>
 
@@ -277,7 +277,7 @@
         <section class="panel operation-panel tool-panel placeholder-panel" id="sendMessage" data-panel="sendMessage">
           <div class="section-title">
             <p class="eyebrow">Send Message</p>
-            <h2>发送消息</h2>
+            <h2>发送文本消息（建联）</h2>
           </div>
 
           <div class="subtabs" role="tablist" aria-label="发送消息操作">

@@ -22,6 +22,12 @@ function buildConversationMessageUrl(fromUuid, conversationType, toUuid) {
   };
 }
 
+function buildCustomNotificationUrl() {
+  const baseUrl = config.neteaseMessage.baseUrl.replace(/\/+$/, "");
+
+  return `${baseUrl}/im/v2/custom_notification`;
+}
+
 function parseJsonResponse(responseText) {
   const text = responseText.trim();
 
@@ -64,35 +70,155 @@ function getCurrentUnixTimestamp() {
   return String(Math.floor(Date.now() / 1000));
 }
 
-function buildCheckSum(nonce, curTime) {
-  if (config.neteaseMessage.appSecret) {
-    return createHash("sha1")
-      .update(`${config.neteaseMessage.appSecret}${nonce}${curTime}`)
-      .digest("hex");
+function buildSignature() {
+  const curTime = getCurrentUnixTimestamp();
+  const nonce = createHash("md5").update(curTime).digest("hex");
+  const checkSum = createHash("sha1")
+    .update(`${config.neteaseMessage.appSecret}${nonce}${curTime}`)
+    .digest("hex");
+
+  return {
+    nonce,
+    curTime,
+    checkSum
+  };
+}
+
+function buildSignedHeaders() {
+  const { nonce, curTime, checkSum } = buildSignature();
+
+  return {
+    curTime,
+    headers: {
+      AppKey: config.neteaseMessage.appKey,
+      Nonce: nonce,
+      CurTime: curTime,
+      CheckSum: checkSum,
+      "Content-Type": "application/json; charset=utf-8"
+    }
+  };
+}
+
+function assertNeteaseResponseOk(response, responseText, actionName) {
+  const responseBody = parseJsonResponse(responseText);
+  const businessCode = getBusinessCode(responseBody);
+  const businessMessage = getBusinessMessage(responseBody);
+
+  if (!response.ok) {
+    const details = responseText.trim() ? `：${responseText.slice(0, 300)}` : "";
+
+    throw Object.assign(new Error(`${actionName}失败，HTTP ${response.status}${details}`), {
+      statusCode: 502
+    });
   }
 
-  return config.neteaseMessage.checkSum;
+  if (businessCode && businessCode !== "200") {
+    const message = businessMessage ? `，原因：${businessMessage}` : "";
+
+    throw Object.assign(new Error(`${actionName}失败，HTTP ${response.status}，业务码 ${businessCode}${message}`), {
+      statusCode: 502
+    });
+  }
+
+  if (responseBody?.success === false) {
+    const message = businessMessage ? `，原因：${businessMessage}` : "";
+
+    throw Object.assign(new Error(`${actionName}失败，HTTP ${response.status}${message}`), {
+      statusCode: 502
+    });
+  }
+
+  if (!businessCode && responseBody?.success !== true) {
+    const details = responseText.trim() ? `，接口返回：${responseText.slice(0, 300)}` : "";
+
+    throw Object.assign(new Error(`${actionName}结果无法确认，HTTP ${response.status}${details}`), {
+      statusCode: 502
+    });
+  }
+
+  return {
+    businessCode,
+    businessMessage,
+    responseText: responseText.slice(0, 300)
+  };
+}
+
+function buildFakeVideoResource() {
+  return {
+    cover_url: "https://1v1-app.s3.amazonaws.com/uploads/admin_asset/82861d1a974b4b0ccc10256c178921a2.png",
+    duration: 40,
+    resource_id: 1730,
+    video_url: "https://1v1-app.s3.amazonaws.com/uploads/admin_asset/9621c8a13ea773f0492b1ad422193f56.mp4"
+  };
+}
+
+function buildFakeVideoCustomNotificationBody(senderId, receiverId) {
+  const videoResource = buildFakeVideoResource();
+  const pushImageUrl = "https://1v1-app.s3.amazonaws.com/uploads/admin_asset/444190b281e47d31d327fde9bf26c82a_thumb.jpg";
+  const pushContent = {
+    streamer: {
+      uuid: senderId
+    },
+    video_resource: videoResource
+  };
+
+  return {
+    type: 1,
+    sender_id: senderId,
+    receiver_id: receiverId,
+    content: JSON.stringify({
+      type: "strategy_send_fake_video_call",
+      content: JSON.stringify(pushContent),
+      to_uuid: receiverId
+    }),
+    notification_config: {
+      unread_enabled: false
+    },
+    route_config: {
+      route_enabled: true,
+      route_environment: "vidate_local_lsa"
+    },
+    push_config: {
+      push_enabled: false,
+      push_nick_enabled: true,
+      push_content: JSON.stringify(pushContent),
+      push_payload: JSON.stringify({
+        pushTitle: "测试假主播",
+        fcmFieldV1: {
+          message: {
+            needNotification: true,
+            android: {
+              notification: {
+                channel_id: "important",
+                image: pushImageUrl,
+                sound: "default",
+                default_sound: false
+              }
+            }
+          }
+        },
+        apsField: {
+          sound: "default",
+          "mutable-content": 1
+        },
+        image: pushImageUrl
+      })
+    }
+  };
 }
 
 export async function sendNeteaseTextMessage({ fromUuid, conversationType, toUuid, text }) {
   assertNeteaseMessageConfigured();
 
   const { conversationId, url } = buildConversationMessageUrl(fromUuid, conversationType, toUuid);
-  const curTime = getCurrentUnixTimestamp();
-  const checkSum = buildCheckSum(config.neteaseMessage.nonce, curTime);
+  const { curTime, headers } = buildSignedHeaders();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), config.neteaseMessage.timeoutMs);
 
   try {
     const response = await fetch(url, {
       method: "POST",
-      headers: {
-        AppKey: config.neteaseMessage.appKey,
-        Nonce: config.neteaseMessage.nonce,
-        CurTime: curTime,
-        CheckSum: checkSum,
-        "Content-Type": "application/json; charset=utf-8"
-      },
+      headers,
       body: JSON.stringify({
         message: {
           message_type: 0,
@@ -119,53 +245,53 @@ export async function sendNeteaseTextMessage({ fromUuid, conversationType, toUui
       signal: controller.signal
     });
     const responseText = await response.text();
-    const responseBody = parseJsonResponse(responseText);
-    const businessCode = getBusinessCode(responseBody);
-    const businessMessage = getBusinessMessage(responseBody);
-
-    if (!response.ok) {
-      const details = responseText.trim() ? `：${responseText.slice(0, 300)}` : "";
-
-      throw Object.assign(new Error(`文本消息发送失败，HTTP ${response.status}${details}`), {
-        statusCode: 502
-      });
-    }
-
-    if (businessCode && businessCode !== "200") {
-      const message = businessMessage ? `，原因：${businessMessage}` : "";
-
-      throw Object.assign(new Error(`文本消息发送失败，HTTP ${response.status}，业务码 ${businessCode}${message}`), {
-        statusCode: 502
-      });
-    }
-
-    if (responseBody?.success === false) {
-      const message = businessMessage ? `，原因：${businessMessage}` : "";
-
-      throw Object.assign(new Error(`文本消息发送失败，HTTP ${response.status}${message}`), {
-        statusCode: 502
-      });
-    }
-
-    if (!businessCode && responseBody?.success !== true) {
-      const details = responseText.trim() ? `，接口返回：${responseText.slice(0, 300)}` : "";
-
-      throw Object.assign(new Error(`文本消息发送结果无法确认，HTTP ${response.status}${details}`), {
-        statusCode: 502
-      });
-    }
+    const result = assertNeteaseResponseOk(response, responseText, "文本消息发送");
 
     return {
       conversationId,
       httpStatus: response.status,
       curTime,
-      businessCode,
-      businessMessage,
-      responseText: responseText.slice(0, 300)
+      ...result
     };
   } catch (error) {
     if (error.name === "AbortError") {
       throw Object.assign(new Error("文本消息发送超时"), {
+        statusCode: 504
+      });
+    }
+
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function sendNeteaseFakeVideoInviteCard({ senderId, receiverId }) {
+  assertNeteaseMessageConfigured();
+
+  const url = buildCustomNotificationUrl();
+  const { curTime, headers } = buildSignedHeaders();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), config.neteaseMessage.timeoutMs);
+
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(buildFakeVideoCustomNotificationBody(senderId, receiverId)),
+      signal: controller.signal
+    });
+    const responseText = await response.text();
+    const result = assertNeteaseResponseOk(response, responseText, "假视频邀请卡发送");
+
+    return {
+      httpStatus: response.status,
+      curTime,
+      ...result
+    };
+  } catch (error) {
+    if (error.name === "AbortError") {
+      throw Object.assign(new Error("假视频邀请卡发送超时"), {
         statusCode: 504
       });
     }
