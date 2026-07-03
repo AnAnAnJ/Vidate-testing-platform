@@ -61,8 +61,15 @@ const joymeetUserTarget = {
   database: "joymeet_test",
   table: "user",
   idColumn: "id",
-  uuidColumn: "uuid"
+  uuidColumn: "uuid",
+  appNameColumn: "app_name",
+  typeColumn: "type"
 };
+
+const batchConversationExcludedUuids = [
+  "887088799533562084",
+  "887093475050762630"
+];
 
 const datingUserTarget = {
   name: "Vidate dating user",
@@ -114,6 +121,10 @@ function assertIdentifier(value) {
 
 function tableReference(target) {
   return `${assertIdentifier(target.database)}.${assertIdentifier(target.table)}`;
+}
+
+function qualifiedIdentifier(alias, column) {
+  return `${assertIdentifier(alias)}.${assertIdentifier(column)}`;
 }
 
 function getPool() {
@@ -216,6 +227,41 @@ async function insertSayhiCount(connection, userId, count) {
 
   const [result] = await connection.execute(sql, [userId, count]);
   return result;
+}
+
+async function readJoymeetUsersByAppNames(connection, limit, toUserId) {
+  const excludedPlaceholders = batchConversationExcludedUuids.map(() => "?").join(", ");
+  const sql = [
+    `SELECT CAST(${qualifiedIdentifier("u", joymeetUserTarget.idColumn)} AS CHAR) AS userId,`,
+    `CAST(${qualifiedIdentifier("u", joymeetUserTarget.uuidColumn)} AS CHAR) AS uuid`,
+    `FROM ${tableReference(joymeetUserTarget)} AS ${assertIdentifier("u")}`,
+    `WHERE ${qualifiedIdentifier("u", joymeetUserTarget.appNameColumn)} IN (?, ?)`,
+    `AND ${qualifiedIdentifier("u", joymeetUserTarget.typeColumn)} = ?`,
+    `AND ${qualifiedIdentifier("u", joymeetUserTarget.uuidColumn)} IS NOT NULL`,
+    `AND ${qualifiedIdentifier("u", joymeetUserTarget.uuidColumn)} != ''`,
+    `AND CAST(${qualifiedIdentifier("u", joymeetUserTarget.uuidColumn)} AS CHAR) NOT IN (${excludedPlaceholders})`,
+    "AND NOT EXISTS (",
+    `SELECT 1 FROM ${tableReference(userConnectionTarget)} AS ${assertIdentifier("uc")}`,
+    `WHERE ${qualifiedIdentifier("uc", userConnectionTarget.userColumn)} = ${qualifiedIdentifier("u", joymeetUserTarget.idColumn)}`,
+    `AND ${qualifiedIdentifier("uc", userConnectionTarget.streamerColumn)} = ?`,
+    `AND ${qualifiedIdentifier("uc", "deleted_at")} = 0`,
+    ")",
+    "LIMIT ?"
+  ].join(" ");
+
+  const [rows] = await connection.execute(sql, [
+    "vidate",
+    "vola",
+    100,
+    ...batchConversationExcludedUuids,
+    toUserId,
+    limit
+  ]);
+
+  return rows.map((row) => ({
+    userId: String(row.userId),
+    uuid: String(row.uuid)
+  }));
 }
 
 async function readAuditStatus(connection, appName) {
@@ -336,6 +382,33 @@ async function updateUserConnectionInviteCard(connection, userId, streamerId) {
   const sql = [
     `UPDATE ${tableReference(userConnectionTarget)}`,
     `SET ${assertIdentifier(userConnectionTarget.inviteCardColumn)} = 20,`,
+    "`updated_at` = UNIX_TIMESTAMP()",
+    `WHERE ${assertIdentifier(userConnectionTarget.userColumn)} = ?`,
+    `AND ${assertIdentifier(userConnectionTarget.streamerColumn)} = ?`
+  ].join(" ");
+
+  const [result] = await connection.execute(sql, [userId, streamerId]);
+  return result;
+}
+
+async function insertUserConnectionForMessage(connection, userId, streamerId) {
+  const sql = [
+    `INSERT INTO ${tableReference(userConnectionTarget)}`,
+    "(",
+    "`user_id`, `streamer_id`, `streamer_type`, `user_send_msg_count`,",
+    "`created_at`, `updated_at`, `deleted_at`",
+    ")",
+    "VALUES (?, ?, 'video', 1, UNIX_TIMESTAMP(), UNIX_TIMESTAMP(), 0)"
+  ].join(" ");
+
+  const [result] = await connection.execute(sql, [userId, streamerId]);
+  return result;
+}
+
+async function updateUserConnectionForMessage(connection, userId, streamerId) {
+  const sql = [
+    `UPDATE ${tableReference(userConnectionTarget)}`,
+    "SET `user_send_msg_count` = `user_send_msg_count` + 1,",
     "`updated_at` = UNIX_TIMESTAMP()",
     `WHERE ${assertIdentifier(userConnectionTarget.userColumn)} = ?`,
     `AND ${assertIdentifier(userConnectionTarget.streamerColumn)} = ?`
@@ -730,6 +803,37 @@ export async function prepareVideoInviteCard(userId, streamerId) {
   }
 }
 
+export async function ensureUserConnection(userId, streamerId) {
+  const connection = await getPool().getConnection();
+
+  try {
+    await connection.beginTransaction();
+
+    const before = await readUserConnection(connection, userId, streamerId);
+    const connectionResult = before
+      ? await updateUserConnectionForMessage(connection, userId, streamerId)
+      : await insertUserConnectionForMessage(connection, userId, streamerId);
+
+    await connection.commit();
+
+    return {
+      userId,
+      streamerId,
+      result: {
+        action: before ? "更新会话" : "新增会话",
+        affectedRows: connectionResult.affectedRows,
+        changedRows: connectionResult.changedRows ?? null,
+        insertedId: connectionResult.insertId ?? null
+      }
+    };
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
 export async function refreshFreeOneMinuteCall(userId) {
   const connection = await getPool().getConnection();
 
@@ -821,6 +925,16 @@ export async function approveStreamerPpv(userId, targetStatus, count) {
   } catch (error) {
     await connection.rollback();
     throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+export async function listJoymeetUsersForConversation(limit, toUserId) {
+  const connection = await getPool().getConnection();
+
+  try {
+    return await readJoymeetUsersByAppNames(connection, limit, toUserId);
   } finally {
     connection.release();
   }

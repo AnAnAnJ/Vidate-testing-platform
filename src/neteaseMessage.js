@@ -66,6 +66,55 @@ function getBusinessMessage(payload) {
   return String(payload.msg ?? payload.message ?? payload.desc ?? payload.error ?? "").trim();
 }
 
+function findFailureDetail(value, path = "") {
+  if (!value || typeof value !== "object") {
+    return "";
+  }
+
+  const failureListKeys = new Set([
+    "fail_list",
+    "failed_list",
+    "failure_list",
+    "failList",
+    "failedList",
+    "failureList",
+    "fail_id_list",
+    "failed_id_list",
+    "failIds",
+    "failedIds",
+    "invalid_list",
+    "invalidList"
+  ]);
+  const failureCountKeys = new Set([
+    "fail_count",
+    "failed_count",
+    "failure_count",
+    "failCount",
+    "failedCount",
+    "failureCount"
+  ]);
+
+  for (const [key, nestedValue] of Object.entries(value)) {
+    const nextPath = path ? `${path}.${key}` : key;
+
+    if (failureListKeys.has(key) && Array.isArray(nestedValue) && nestedValue.length > 0) {
+      return `${nextPath} 返回 ${nestedValue.length} 条失败记录`;
+    }
+
+    if (failureCountKeys.has(key) && Number(nestedValue) > 0) {
+      return `${nextPath} 返回失败数量 ${nestedValue}`;
+    }
+
+    const nestedDetail = findFailureDetail(nestedValue, nextPath);
+
+    if (nestedDetail) {
+      return nestedDetail;
+    }
+  }
+
+  return "";
+}
+
 function getCurrentUnixTimestamp() {
   return String(Math.floor(Date.now() / 1000));
 }
@@ -124,6 +173,16 @@ function assertNeteaseResponseOk(response, responseText, actionName) {
     const message = businessMessage ? `，原因：${businessMessage}` : "";
 
     throw Object.assign(new Error(`${actionName}失败，HTTP ${response.status}${message}`), {
+      statusCode: 502
+    });
+  }
+
+  const failureDetail = findFailureDetail(responseBody);
+
+  if (failureDetail) {
+    const message = businessMessage ? `，原因：${businessMessage}` : "";
+
+    throw Object.assign(new Error(`${actionName}失败，HTTP ${response.status}${message}，${failureDetail}`), {
       statusCode: 502
     });
   }

@@ -282,6 +282,7 @@
 
           <div class="subtabs" role="tablist" aria-label="发送消息操作">
             <a class="subtab-button active" href="#sendMessage-sendTextMessage" data-subtab="sendTextMessage" role="tab" aria-selected="true">发送文本消息</a>
+            <a class="subtab-button" href="#sendMessage-batchCreateConversation" data-subtab="batchCreateConversation" role="tab" aria-selected="false">批量创建会话</a>
           </div>
 
           <div class="subtab-panel active" data-subtab-panel="sendTextMessage" role="tabpanel">
@@ -312,6 +313,26 @@
             </form>
 
             <div id="sendTextMessageResult" class="empty-state query-result">暂无执行记录</div>
+          </div>
+
+          <div class="subtab-panel" data-subtab-panel="batchCreateConversation" role="tabpanel">
+            <form id="batchCreateConversationForm" class="form">
+              <div class="form-grid">
+                <label class="field">
+                  <span>接收方 UUID</span>
+                  <input id="batchConversationToUuid" name="toUuid" autocomplete="off" placeholder="请输入接收方uuid" required>
+                </label>
+
+                <label class="field">
+                  <span>创建数量</span>
+                  <input id="batchConversationCount" name="count" inputmode="numeric" autocomplete="off" placeholder="不填默认全部用户">
+                </label>
+              </div>
+
+              <button id="batchCreateConversationButton" class="primary-button" type="submit">批量创建会话</button>
+            </form>
+
+            <div id="batchCreateConversationResult" class="empty-state query-result">暂无执行记录</div>
           </div>
         </section>
 

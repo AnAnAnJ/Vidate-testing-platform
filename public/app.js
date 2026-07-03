@@ -55,6 +55,11 @@ const sendMessageConversationTypeInput = document.querySelector("#sendMessageCon
 const sendMessageTextInput = document.querySelector("#sendMessageText");
 const sendTextMessageButton = document.querySelector("#sendTextMessageButton");
 const sendTextMessageResult = document.querySelector("#sendTextMessageResult");
+const batchCreateConversationForm = document.querySelector("#batchCreateConversationForm");
+const batchConversationToUuidInput = document.querySelector("#batchConversationToUuid");
+const batchConversationCountInput = document.querySelector("#batchConversationCount");
+const batchCreateConversationButton = document.querySelector("#batchCreateConversationButton");
+const batchCreateConversationResult = document.querySelector("#batchCreateConversationResult");
 const freeOneMinuteCallForm = document.querySelector("#freeOneMinuteCallForm");
 const freeOneMinuteUserIdInput = document.querySelector("#freeOneMinuteUserId");
 const freeOneMinuteButton = document.querySelector("#freeOneMinuteButton");
@@ -183,6 +188,25 @@ function renderActionError(container, message) {
 function renderActionMessage(container, message, className = "message-info") {
   container.className = `empty-state query-result ${className}`;
   container.textContent = message;
+}
+
+function setButtonProgress(button, completed = 0, total = 1, label = "执行中") {
+  const totalCount = Math.max(Number(total) || 1, 1);
+  const completedCount = Math.min(Math.max(Number(completed) || 0, 0), totalCount);
+
+  button.setAttribute("aria-busy", "true");
+  button.textContent = `${label} ${completedCount}/${totalCount}`;
+}
+
+function resetButtonProgress(button, label) {
+  button.removeAttribute("aria-busy");
+  button.textContent = label;
+}
+
+function wait(ms) {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 }
 
 function parseUserIds(value) {
@@ -444,6 +468,25 @@ function canRunSendTextMessage() {
   return Boolean(runtimeConfig?.neteaseMessage?.configured);
 }
 
+function canRunBatchCreateConversation() {
+  return Boolean(
+    runtimeConfig?.configured &&
+      runtimeConfig?.memberEvent?.configured &&
+      runtimeConfig?.neteaseMessage?.configured
+  );
+}
+
+function getBatchCreateConversationMissingKeys() {
+  if (!runtimeConfig?.configured) {
+    return runtimeConfig?.missingKeys ?? [];
+  }
+
+  return [
+    ...(runtimeConfig.memberEvent?.missingKeys ?? []),
+    ...(runtimeConfig.neteaseMessage?.missingKeys ?? [])
+  ];
+}
+
 function canRunFakeVideoBehaviorDelete() {
   return Boolean(runtimeConfig?.sayhiQuery?.mongoConfigured);
 }
@@ -463,7 +506,17 @@ function renderVideoInviteCardResult(status, userId, streamerId, reason = "") {
   videoInviteCardResult.replaceChildren(row);
 }
 
-function renderFakeVideoInviteCardResult(status, senderId, receiverId, httpStatus = "", curTime = "", reason = "") {
+function renderFakeVideoInviteCardResult(
+  status,
+  senderId,
+  receiverId,
+  httpStatus = "",
+  curTime = "",
+  businessCode = "",
+  businessMessage = "",
+  responseText = "",
+  reason = ""
+) {
   const row = document.createElement("div");
 
   fakeVideoInviteCardResult.className = "result-grid";
@@ -480,6 +533,16 @@ function renderFakeVideoInviteCardResult(status, senderId, receiverId, httpStatu
 
   if (curTime) {
     row.append(createResultCell("CurTime", curTime));
+  }
+
+  if (businessCode) {
+    row.append(createResultCell("业务码", businessCode));
+  }
+
+  if (businessMessage) {
+    row.append(createResultCell("接口返回", businessMessage));
+  } else if (responseText) {
+    row.append(createResultCell("接口返回", responseText));
   }
 
   appendFailureReason(row, reason);
@@ -546,6 +609,86 @@ function renderSendTextMessageResult(
   appendFailureReason(row, reason);
 
   sendTextMessageResult.replaceChildren(row);
+}
+
+function renderBatchCreateConversationResult(payload, fallbackToUuid = "", fallbackReason = "") {
+  const results = Array.isArray(payload?.results) ? payload.results : [];
+  const summary = document.createElement("div");
+  const rows = results.map((item, index) => [
+    index + 1,
+    item.userId || "-",
+    item.fromUuid,
+    item.toUserId || payload?.toUserId || "-",
+    payload?.toUuid ?? fallbackToUuid,
+    item.memberOk ? "成功" : "失败",
+    item.connectionOk ? "成功" : "失败",
+    item.connectionAction || "-",
+    item.messageOk ? "成功" : "失败",
+    item.memberDuration ? `${item.memberDuration} 秒` : "-",
+    item.conversationId || "-",
+    item.businessCode || "-",
+    item.businessMessage || item.responseText || "-",
+    item.failedStep ? `${item.failedStep}：${item.error || "-"}` : item.error || "-"
+  ]);
+  const fallbackRow =
+    payload?.status === "running"
+      ? [[1, "-", "-", payload?.toUserId || "-", payload?.toUuid ?? fallbackToUuid, "等待", "等待", "-", "等待", "-", "-", "-", "-", payload?.currentStep || "正在执行"]]
+      : [[1, "-", "-", "-", fallbackToUuid || "未提交", "失败", "失败", "-", "失败", "-", "-", "-", "-", fallbackReason || payload?.error || "执行失败"]];
+  const table = createHorizontalTable(
+    ["序号", "发送方UID", "发送方UUID", "接收方UID", "接收方UUID", "会员状态", "业务会话状态", "建联动作", "云信接口状态", "会员时长", "会话ID", "业务码", "接口返回", "失败原因"],
+    rows.length > 0 ? rows : fallbackRow,
+    "batch-conversation-table"
+  );
+  const completedCount = payload?.completedCount ?? rows.length;
+  const totalCount = payload?.totalCount ?? rows.length;
+
+  batchCreateConversationResult.className = "result-grid";
+  summary.className = "result-summary";
+  summary.append(
+    Object.assign(document.createElement("span"), { textContent: `进度 ${completedCount}/${totalCount}` }),
+    Object.assign(document.createElement("span"), { textContent: `状态 ${payload?.status === "running" ? "执行中" : payload?.status === "failed" ? "失败" : "完成"}` }),
+    Object.assign(document.createElement("span"), { textContent: `总数 ${payload?.totalCount ?? rows.length}` }),
+    Object.assign(document.createElement("span"), { textContent: `会员成功 ${payload?.memberSuccessCount ?? 0}` }),
+    Object.assign(document.createElement("span"), { textContent: `业务会话成功 ${payload?.connectionSuccessCount ?? 0}` }),
+    Object.assign(document.createElement("span"), { textContent: `云信接口成功 ${payload?.messageSuccessCount ?? 0}` }),
+    Object.assign(document.createElement("span"), { textContent: `全流程成功 ${payload?.successCount ?? 0}` }),
+    Object.assign(document.createElement("span"), { textContent: `失败 ${payload?.failureCount ?? (rows.length > 0 ? 0 : 1)}` }),
+    Object.assign(document.createElement("span"), { textContent: `同步等待 ${payload?.memberSyncDelayMs ?? 0}ms` })
+  );
+
+  if (payload?.currentStep) {
+    summary.append(Object.assign(document.createElement("span"), { textContent: `当前 ${payload.currentStep}` }));
+  }
+
+  batchCreateConversationResult.replaceChildren(summary, table);
+}
+
+function setBatchCreateConversationProgressButton(payload) {
+  setButtonProgress(
+    batchCreateConversationButton,
+    payload?.completedCount ?? 0,
+    payload?.totalCount ?? 1
+  );
+}
+
+async function pollBatchCreateConversation(jobId, toUuid) {
+  while (true) {
+    const response = await fetch(`/api/messages/batch-create-conversations/${encodeURIComponent(jobId)}`);
+    const payload = await response.json();
+
+    if (!response.ok) {
+      throw new Error(payload.error || "查询执行进度失败");
+    }
+
+    renderBatchCreateConversationResult(payload, toUuid);
+    setBatchCreateConversationProgressButton(payload);
+
+    if (payload.status === "completed" || payload.status === "failed") {
+      return payload;
+    }
+
+    await wait(1000);
+  }
 }
 
 function renderFreeOneMinuteResult(status, userId, reason = "") {
@@ -754,6 +897,7 @@ async function loadRuntimeConfig() {
     fakeVideoInviteCardButton.disabled = !runtimeConfig.fakeVideoInviteCard?.configured;
     fakeVideoBehaviorDeleteButton.disabled = !canRunFakeVideoBehaviorDelete();
     sendTextMessageButton.disabled = !canRunSendTextMessage();
+    batchCreateConversationButton.disabled = !canRunBatchCreateConversation();
 
     if (!runtimeConfig.memberEvent?.configured) {
       renderActionMessage(
@@ -787,6 +931,14 @@ async function loadRuntimeConfig() {
       );
     }
 
+    if (!canRunBatchCreateConversation()) {
+      renderActionMessage(
+        batchCreateConversationResult,
+        `缺少 ${getBatchCreateConversationMissingKeys().join(", ")}，无法批量创建会话`,
+        "message-warn"
+      );
+    }
+
     return;
   }
 
@@ -803,6 +955,7 @@ async function loadRuntimeConfig() {
   fakeVideoInviteCardButton.disabled = !runtimeConfig.fakeVideoInviteCard?.configured;
   fakeVideoBehaviorDeleteButton.disabled = !canRunFakeVideoBehaviorDelete();
   sendTextMessageButton.disabled = !canRunSendTextMessage();
+  batchCreateConversationButton.disabled = true;
   renderActionMessage(memberSubscriptionResult, `缺少 ${runtimeConfig.missingKeys.join(", ")}，无法开通会员`, "message-warn");
   renderActionMessage(sayhiCountResult, `缺少 ${runtimeConfig.missingKeys.join(", ")}，无法更新sayhi次数`, "message-warn");
   renderActionMessage(videoInviteCardResult, `缺少 ${runtimeConfig.missingKeys.join(", ")}，无法下发邀请卡`, "message-warn");
@@ -820,6 +973,7 @@ async function loadRuntimeConfig() {
       "message-warn"
     );
   }
+  renderActionMessage(batchCreateConversationResult, `缺少 ${runtimeConfig.missingKeys.join(", ")}，无法批量创建会话`, "message-warn");
   renderActionMessage(freeOneMinuteResult, `缺少 ${runtimeConfig.missingKeys.join(", ")}，无法刷新免费一分钟`, "message-warn");
   renderActionMessage(streamerPpvAuditResult, `缺少 ${runtimeConfig.missingKeys.join(", ")}，无法执行主播pp审核`, "message-warn");
   renderActionMessage(anchorPasswordResult, `缺少 ${runtimeConfig.missingKeys.join(", ")}，无法设置主播账户密码`, "message-warn");
@@ -851,7 +1005,7 @@ form.addEventListener("submit", async (event) => {
   }
 
   submitButton.disabled = true;
-  submitButton.textContent = "执行中";
+  setButtonProgress(submitButton);
   result.className = "empty-state message-info";
   result.textContent = "正在执行";
 
@@ -878,7 +1032,7 @@ form.addEventListener("submit", async (event) => {
     renderError(error.message);
   } finally {
     submitButton.disabled = !runtimeConfig.configured;
-    submitButton.textContent = "执行更新";
+    resetButtonProgress(submitButton, "执行更新");
   }
 });
 
@@ -905,7 +1059,7 @@ walletClearForm.addEventListener("submit", async (event) => {
   }
 
   clearWalletButton.disabled = true;
-  clearWalletButton.textContent = "执行中";
+  setButtonProgress(clearWalletButton);
   result.className = "empty-state message-info";
   result.textContent = "正在执行";
 
@@ -931,7 +1085,7 @@ walletClearForm.addEventListener("submit", async (event) => {
     renderError(error.message);
   } finally {
     clearWalletButton.disabled = !runtimeConfig.configured;
-    clearWalletButton.textContent = "清空金币";
+    resetButtonProgress(clearWalletButton, "清空金币");
   }
 });
 
@@ -952,7 +1106,7 @@ sayhiQueryForm.addEventListener("submit", async (event) => {
   }
 
   querySayhiButton.disabled = true;
-  querySayhiButton.textContent = "查询中";
+  setButtonProgress(querySayhiButton, 0, 1, "查询中");
   renderSayhiQueryMessage("正在查询");
 
   try {
@@ -968,7 +1122,7 @@ sayhiQueryForm.addEventListener("submit", async (event) => {
     renderSayhiQueryError(error.message);
   } finally {
     querySayhiButton.disabled = !runtimeConfig.sayhiQuery?.mongoConfigured;
-    querySayhiButton.textContent = "查询数据";
+    resetButtonProgress(querySayhiButton, "查询数据");
   }
 });
 
@@ -995,7 +1149,7 @@ deleteSayhiForm.addEventListener("submit", async (event) => {
   }
 
   deleteSayhiButton.disabled = true;
-  deleteSayhiButton.textContent = "执行中";
+  setButtonProgress(deleteSayhiButton);
   renderActionMessage(deleteSayhiResult, "正在执行");
 
   try {
@@ -1020,7 +1174,7 @@ deleteSayhiForm.addEventListener("submit", async (event) => {
     renderDeleteSayhiResult("失败", userId, "", 0, error.message);
   } finally {
     deleteSayhiButton.disabled = !runtimeConfig.sayhiQuery?.mongoConfigured;
-    deleteSayhiButton.textContent = "删除sayhi数据";
+    resetButtonProgress(deleteSayhiButton, "删除sayhi数据");
   }
 });
 
@@ -1062,7 +1216,7 @@ memberSubscriptionForm.addEventListener("submit", async (event) => {
   }
 
   memberSubscriptionButton.disabled = true;
-  memberSubscriptionButton.textContent = "执行中";
+  setButtonProgress(memberSubscriptionButton);
   renderActionMessage(memberSubscriptionResult, "正在执行");
 
   try {
@@ -1088,7 +1242,7 @@ memberSubscriptionForm.addEventListener("submit", async (event) => {
     renderMemberSubscriptionError(userIds, duration, error.message);
   } finally {
     memberSubscriptionButton.disabled = !canRunMemberSubscription();
-    memberSubscriptionButton.textContent = "开通会员";
+    resetButtonProgress(memberSubscriptionButton, "开通会员");
   }
 });
 
@@ -1122,7 +1276,7 @@ sayhiCountForm.addEventListener("submit", async (event) => {
   }
 
   sayhiCountButton.disabled = true;
-  sayhiCountButton.textContent = "执行中";
+  setButtonProgress(sayhiCountButton);
   renderActionMessage(sayhiCountResult, "正在执行");
 
   try {
@@ -1148,7 +1302,7 @@ sayhiCountForm.addEventListener("submit", async (event) => {
     renderActionError(sayhiCountResult, error.message);
   } finally {
     sayhiCountButton.disabled = !runtimeConfig.configured;
-    sayhiCountButton.textContent = "更新sayhi次数";
+    resetButtonProgress(sayhiCountButton, "更新sayhi次数");
   }
 });
 
@@ -1194,7 +1348,7 @@ videoInviteCardForm.addEventListener("submit", async (event) => {
   }
 
   videoInviteCardButton.disabled = true;
-  videoInviteCardButton.textContent = "执行中";
+  setButtonProgress(videoInviteCardButton);
   renderActionMessage(videoInviteCardResult, "正在执行");
 
   try {
@@ -1221,7 +1375,7 @@ videoInviteCardForm.addEventListener("submit", async (event) => {
     renderVideoInviteCardResult("失败", userId, streamerId, error.message);
   } finally {
     videoInviteCardButton.disabled = !canRunVideoInviteCard();
-    videoInviteCardButton.textContent = "下发邀请卡";
+    resetButtonProgress(videoInviteCardButton, "下发邀请卡");
   }
 });
 
@@ -1258,7 +1412,7 @@ fakeVideoInviteCardForm.addEventListener("submit", async (event) => {
   }
 
   fakeVideoInviteCardButton.disabled = true;
-  fakeVideoInviteCardButton.textContent = "执行中";
+  setButtonProgress(fakeVideoInviteCardButton);
   renderActionMessage(fakeVideoInviteCardResult, "正在执行");
 
   try {
@@ -1284,13 +1438,16 @@ fakeVideoInviteCardForm.addEventListener("submit", async (event) => {
       payload.senderId,
       payload.receiverId,
       `HTTP ${payload.delivery?.httpStatus ?? "-"}`,
-      payload.delivery?.curTime ?? ""
+      payload.delivery?.curTime ?? "",
+      payload.delivery?.businessCode ?? "",
+      payload.delivery?.businessMessage ?? "",
+      payload.delivery?.responseText ?? ""
     );
   } catch (error) {
-    renderFakeVideoInviteCardResult("失败", senderId, receiverId, "", "", error.message);
+    renderFakeVideoInviteCardResult("失败", senderId, receiverId, "", "", "", "", "", error.message);
   } finally {
     fakeVideoInviteCardButton.disabled = !canRunFakeVideoInviteCard();
-    fakeVideoInviteCardButton.textContent = "发送假视频邀请卡";
+    resetButtonProgress(fakeVideoInviteCardButton, "发送假视频邀请卡");
   }
 });
 
@@ -1320,7 +1477,7 @@ fakeVideoBehaviorDeleteForm.addEventListener("submit", async (event) => {
   }
 
   fakeVideoBehaviorDeleteButton.disabled = true;
-  fakeVideoBehaviorDeleteButton.textContent = "执行中";
+  setButtonProgress(fakeVideoBehaviorDeleteButton);
   renderActionMessage(fakeVideoBehaviorDeleteResult, "正在执行");
 
   try {
@@ -1345,7 +1502,7 @@ fakeVideoBehaviorDeleteForm.addEventListener("submit", async (event) => {
     renderFakeVideoBehaviorDeleteResult("失败", userId, 0, error.message);
   } finally {
     fakeVideoBehaviorDeleteButton.disabled = !canRunFakeVideoBehaviorDelete();
-    fakeVideoBehaviorDeleteButton.textContent = "删除假视频下发";
+    resetButtonProgress(fakeVideoBehaviorDeleteButton, "删除假视频下发");
   }
 });
 
@@ -1402,7 +1559,7 @@ sendTextMessageForm.addEventListener("submit", async (event) => {
   }
 
   sendTextMessageButton.disabled = true;
-  sendTextMessageButton.textContent = "执行中";
+  setButtonProgress(sendTextMessageButton);
   renderActionMessage(sendTextMessageResult, "正在执行");
 
   try {
@@ -1440,7 +1597,77 @@ sendTextMessageForm.addEventListener("submit", async (event) => {
     renderSendTextMessageResult("失败", fromUuid, conversationType, toUuid, "", "", "", "", "", error.message);
   } finally {
     sendTextMessageButton.disabled = !canRunSendTextMessage();
-    sendTextMessageButton.textContent = "发送文本消息";
+    resetButtonProgress(sendTextMessageButton, "发送文本消息");
+  }
+});
+
+batchCreateConversationForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+
+  const toUuid = batchConversationToUuidInput.value.trim();
+  const count = batchConversationCountInput.value.trim();
+
+  if (!isValidUuid(toUuid)) {
+    renderActionError(batchCreateConversationResult, "接收方 UUID 只能包含字母、数字、下划线或中划线，长度不能超过 128");
+    batchConversationToUuidInput.focus();
+    return;
+  }
+
+  if (count !== "" && (!/^\d{1,4}$/.test(count) || Number(count) <= 0 || Number(count) > 1000)) {
+    renderActionError(batchCreateConversationResult, "创建数量只能填写 1 到 1000 之间的整数");
+    batchConversationCountInput.focus();
+    return;
+  }
+
+  if (!canRunBatchCreateConversation()) {
+    const missingKeys = getBatchCreateConversationMissingKeys();
+
+    renderActionError(batchCreateConversationResult, `缺少 ${missingKeys.join(", ")}，无法批量创建会话`);
+    return;
+  }
+
+  const countText = count === "" ? "全部用户" : `${count} 个用户`;
+  const confirmed = window.confirm(
+    `确认批量创建会话？\n接收方uuid: ${toUuid}\n发送方范围: ${countText}\n执行顺序: 先开通一天会员，再发送默认文本 hi`
+  );
+
+  if (!confirmed) {
+    return;
+  }
+
+  batchCreateConversationButton.disabled = true;
+  setButtonProgress(batchCreateConversationButton, 0, 1);
+  renderActionMessage(batchCreateConversationResult, "正在创建任务");
+
+  try {
+    const response = await fetch("/api/messages/batch-create-conversations", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        toUuid,
+        count,
+        confirm: true
+      })
+    });
+    const payload = await response.json();
+
+    if (!response.ok) {
+      throw new Error(payload.error || "执行失败");
+    }
+
+    renderBatchCreateConversationResult(payload, toUuid);
+    setBatchCreateConversationProgressButton(payload);
+
+    if (payload.jobId) {
+      await pollBatchCreateConversation(payload.jobId, toUuid);
+    }
+  } catch (error) {
+    renderBatchCreateConversationResult(null, toUuid, error.message);
+  } finally {
+    batchCreateConversationButton.disabled = !canRunBatchCreateConversation();
+    resetButtonProgress(batchCreateConversationButton, "批量创建会话");
   }
 });
 
@@ -1467,7 +1694,7 @@ freeOneMinuteCallForm.addEventListener("submit", async (event) => {
   }
 
   freeOneMinuteButton.disabled = true;
-  freeOneMinuteButton.textContent = "执行中";
+  setButtonProgress(freeOneMinuteButton);
   renderActionMessage(freeOneMinuteResult, "正在执行");
 
   try {
@@ -1492,7 +1719,7 @@ freeOneMinuteCallForm.addEventListener("submit", async (event) => {
     renderFreeOneMinuteResult("失败", userId, error.message);
   } finally {
     freeOneMinuteButton.disabled = !runtimeConfig.configured;
-    freeOneMinuteButton.textContent = "刷新免费一分钟";
+    resetButtonProgress(freeOneMinuteButton, "刷新免费一分钟");
   }
 });
 
@@ -1537,7 +1764,7 @@ streamerPpvAuditForm.addEventListener("submit", async (event) => {
   }
 
   streamerPpvAuditButton.disabled = true;
-  streamerPpvAuditButton.textContent = "执行中";
+  setButtonProgress(streamerPpvAuditButton);
   renderActionMessage(streamerPpvAuditResult, "正在执行");
 
   try {
@@ -1570,7 +1797,7 @@ streamerPpvAuditForm.addEventListener("submit", async (event) => {
     renderStreamerPpvAuditResult("失败", userId, 0, Number(count) || 1, error.message);
   } finally {
     streamerPpvAuditButton.disabled = !runtimeConfig.configured;
-    streamerPpvAuditButton.textContent = "审核";
+    resetButtonProgress(streamerPpvAuditButton, "审核");
   }
 });
 
@@ -1597,7 +1824,7 @@ anchorPasswordForm.addEventListener("submit", async (event) => {
   }
 
   anchorPasswordButton.disabled = true;
-  anchorPasswordButton.textContent = "执行中";
+  setButtonProgress(anchorPasswordButton);
   renderActionMessage(anchorPasswordResult, "正在执行");
 
   try {
@@ -1622,7 +1849,7 @@ anchorPasswordForm.addEventListener("submit", async (event) => {
     renderAnchorPasswordResult("失败", userId, "未找到", "未返回", error.message);
   } finally {
     anchorPasswordButton.disabled = !runtimeConfig.configured;
-    anchorPasswordButton.textContent = "设置密码";
+    resetButtonProgress(anchorPasswordButton, "设置密码");
   }
 });
 
@@ -1638,7 +1865,7 @@ iosPackageForm.addEventListener("submit", async (event) => {
   }
 
   iosPackageButton.disabled = true;
-  iosPackageButton.textContent = "查询中";
+  setButtonProgress(iosPackageButton, 0, 1, "查询中");
   renderActionMessage(iosPackageResult, "正在查询");
 
   try {
@@ -1654,7 +1881,7 @@ iosPackageForm.addEventListener("submit", async (event) => {
     renderActionError(iosPackageResult, error.message);
   } finally {
     iosPackageButton.disabled = false;
-    iosPackageButton.textContent = "查询状态";
+    resetButtonProgress(iosPackageButton, "查询状态");
   }
 });
 
@@ -1689,7 +1916,7 @@ auditStatusForm.addEventListener("submit", async (event) => {
   }
 
   auditStatusButton.disabled = true;
-  auditStatusButton.textContent = "执行中";
+  setButtonProgress(auditStatusButton);
   renderActionMessage(auditStatusResult, "正在执行");
 
   try {
@@ -1715,7 +1942,7 @@ auditStatusForm.addEventListener("submit", async (event) => {
     renderActionError(auditStatusResult, error.message);
   } finally {
     auditStatusButton.disabled = !runtimeConfig.configured;
-    auditStatusButton.textContent = "更新状态";
+    resetButtonProgress(auditStatusButton, "更新状态");
   }
 });
 

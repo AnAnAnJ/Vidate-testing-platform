@@ -1,12 +1,15 @@
 import express from "express";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import {
   activateMemberSubscription,
   approveStreamerPpv,
   clearWalletBalances,
+  ensureUserConnection,
   getPublicRuntimeConfig,
   getVidateUserUuid,
+  listJoymeetUsersForConversation,
   prepareVideoInviteCard,
   refreshFreeOneMinuteCall,
   resolveVidateUserId,
@@ -24,9 +27,134 @@ import { assertNeteaseMessageConfigured, sendNeteaseFakeVideoInviteCard, sendNet
 
 const app = express();
 const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
+const batchConversationMemberDuration = 86400;
+const batchConversationMemberSyncDelayMs = 2000;
+const batchConversationJobs = new Map();
+const batchConversationJobTtlMs = 30 * 60 * 1000;
 
 app.use(express.json({ limit: "16kb" }));
 app.use(express.static(publicDir));
+
+function delay(ms) {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+function getBatchConversationJobPayload(job) {
+  return {
+    ok: job.status === "completed" && job.failureCount === 0,
+    jobId: job.id,
+    status: job.status,
+    currentStep: job.currentStep,
+    toUuid: job.toUuid,
+    toUserId: job.toUserId,
+    requestedCount: job.requestedCount,
+    totalCount: job.totalCount,
+    completedCount: job.completedCount,
+    successCount: job.successCount,
+    failureCount: job.failureCount,
+    memberDuration: batchConversationMemberDuration,
+    memberSyncDelayMs: batchConversationMemberSyncDelayMs,
+    memberSuccessCount: job.memberSuccessCount,
+    connectionSuccessCount: job.connectionSuccessCount,
+    messageSuccessCount: job.messageSuccessCount,
+    error: job.error,
+    results: job.results
+  };
+}
+
+function scheduleBatchConversationJobCleanup(jobId) {
+  setTimeout(() => {
+    batchConversationJobs.delete(jobId);
+  }, batchConversationJobTtlMs).unref?.();
+}
+
+async function runBatchCreateConversationJob(job, senders) {
+  try {
+    for (const sender of senders) {
+      let step = "开通会员";
+      let memberOk = false;
+      let connectionOk = false;
+
+      job.currentStep = `UID ${sender.userId}：${step}`;
+
+      try {
+        const member = await activateMemberSubscription(sender.userId, batchConversationMemberDuration);
+        memberOk = true;
+        job.memberSuccessCount += 1;
+
+        step = "会员回调";
+        job.currentStep = `UID ${sender.userId}：${step}`;
+        const callback = await notifyMemberBecameMember(sender.userId);
+
+        await delay(batchConversationMemberSyncDelayMs);
+
+        step = "创建业务会话";
+        job.currentStep = `UID ${sender.userId}：${step}`;
+        const connection = await ensureUserConnection(sender.userId, job.toUserId);
+        connectionOk = true;
+        job.connectionSuccessCount += 1;
+
+        step = "发送文本消息";
+        job.currentStep = `UID ${sender.userId}：${step}`;
+        const delivery = await sendNeteaseTextMessage({
+          fromUuid: sender.uuid,
+          conversationType: "1",
+          toUuid: job.toUuid,
+          text: "hi"
+        });
+
+        job.messageSuccessCount += 1;
+        job.successCount += 1;
+        job.results.push({
+          ok: true,
+          userId: sender.userId,
+          fromUuid: sender.uuid,
+          toUserId: job.toUserId,
+          memberOk,
+          connectionOk,
+          messageOk: true,
+          memberDuration: batchConversationMemberDuration,
+          memberAction: member.result.action,
+          connectionAction: connection.result.action,
+          connectionAffectedRows: connection.result.affectedRows,
+          callbackHttpStatus: callback.httpStatus,
+          conversationId: delivery.conversationId,
+          httpStatus: delivery.httpStatus,
+          businessCode: delivery.businessCode,
+          businessMessage: delivery.businessMessage,
+          responseText: delivery.responseText
+        });
+      } catch (error) {
+        job.failureCount += 1;
+        job.results.push({
+          ok: false,
+          userId: sender.userId,
+          fromUuid: sender.uuid,
+          toUserId: job.toUserId,
+          memberOk,
+          connectionOk,
+          messageOk: false,
+          memberDuration: batchConversationMemberDuration,
+          failedStep: step,
+          error: error.message || `${step}失败`
+        });
+      } finally {
+        job.completedCount += 1;
+      }
+    }
+
+    job.status = "completed";
+    job.currentStep = "执行完成";
+    job.finishedAt = Date.now();
+  } catch (error) {
+    job.status = "failed";
+    job.error = error.message || "批量创建会话失败";
+    job.currentStep = "执行失败";
+    job.finishedAt = Date.now();
+  }
+}
 
 function normalizeUserId(value) {
   const userId = String(value ?? "").trim();
@@ -182,6 +310,22 @@ function normalizeReviewCount(value) {
 
   if (!/^\d{1,6}$/.test(countText) || Number(countText) <= 0) {
     throw Object.assign(new Error("审核数量只能填写 1 到 999999 之间的整数"), {
+      statusCode: 400
+    });
+  }
+
+  return Number(countText);
+}
+
+function normalizeOptionalBatchCount(value) {
+  const countText = String(value ?? "").trim();
+
+  if (countText === "") {
+    return 1000;
+  }
+
+  if (!/^\d{1,4}$/.test(countText) || Number(countText) <= 0 || Number(countText) > 1000) {
+    throw Object.assign(new Error("批量数量只能填写 1 到 1000 之间的整数"), {
       statusCode: 400
     });
   }
@@ -503,6 +647,67 @@ app.post("/api/messages/send-text", async (request, response, next) => {
       textLength: text.length,
       delivery
     });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/messages/batch-create-conversations", async (request, response, next) => {
+  try {
+    if (request.body?.confirm !== true) {
+      throw Object.assign(new Error("执行前必须确认创建操作"), {
+        statusCode: 400
+      });
+    }
+
+    assertMemberEventConfigured();
+    assertNeteaseMessageConfigured();
+
+    const toUuid = normalizeUuid(request.body?.toUuid ?? request.body?.to_uuid);
+    const toUserId = await resolveVidateUserId(toUuid);
+    const limit = normalizeOptionalBatchCount(request.body?.count);
+    const senders = await listJoymeetUsersForConversation(limit, toUserId);
+    const job = {
+      id: randomUUID(),
+      status: "running",
+      currentStep: "准备执行",
+      toUuid,
+      toUserId,
+      requestedCount: limit,
+      totalCount: senders.length,
+      completedCount: 0,
+      successCount: 0,
+      failureCount: 0,
+      memberSuccessCount: 0,
+      connectionSuccessCount: 0,
+      messageSuccessCount: 0,
+      error: "",
+      results: [],
+      createdAt: Date.now(),
+      finishedAt: null
+    };
+
+    batchConversationJobs.set(job.id, job);
+    scheduleBatchConversationJobCleanup(job.id);
+    void runBatchCreateConversationJob(job, senders);
+
+    response.status(202).json(getBatchConversationJobPayload(job));
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get("/api/messages/batch-create-conversations/:jobId", (request, response, next) => {
+  try {
+    const job = batchConversationJobs.get(String(request.params.jobId ?? ""));
+
+    if (!job) {
+      throw Object.assign(new Error("未找到批量创建任务或任务已过期"), {
+        statusCode: 404
+      });
+    }
+
+    response.json(getBatchConversationJobPayload(job));
   } catch (error) {
     next(error);
   }
