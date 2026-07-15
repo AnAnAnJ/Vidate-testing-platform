@@ -6,16 +6,25 @@ import {
   activateMemberSubscription,
   approveStreamerPpv,
   clearWalletBalances,
+  deleteSayhiMysqlData,
+  deleteStreamerInterviewVideo,
+  deleteStreamerUser,
   ensureUserConnection,
   getPublicRuntimeConfig,
+  getSoftDeleteUserCandidates,
   getVidateUserUuid,
   listJoymeetUsersForConversation,
   prepareVideoInviteCard,
+  queryTestDataSql,
   refreshFreeOneMinuteCall,
   resolveVidateUserId,
+  resolveVidateUserIdWithSqlDebug,
   setAuditStatus,
   setAnchorPassword,
   setSayhiCount,
+  setStreamerAuditStatus,
+  setStreamerFacelivenessCount,
+  softDeleteUsersByClientId,
   setWalletBalances
 } from "./db.js";
 import { config } from "./config.js";
@@ -27,8 +36,10 @@ import { assertNeteaseMessageConfigured, sendNeteaseFakeVideoInviteCard, sendNet
 
 const app = express();
 const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
-const batchConversationMemberDuration = 86400;
-const batchConversationMemberSyncDelayMs = 2000;
+const batchConversationMemberDuration = config.batch.conversationMemberDuration;
+const batchConversationMemberSyncDelayMs = config.batch.conversationMemberSyncDelayMs;
+const batchConversationConcurrency = config.batch.conversationConcurrency;
+const memberSubscriptionConcurrency = config.batch.memberSubscriptionConcurrency;
 const batchConversationJobs = new Map();
 const batchConversationJobTtlMs = 30 * 60 * 1000;
 
@@ -39,6 +50,23 @@ function delay(ms) {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
+}
+
+async function runWithConcurrency(items, concurrency, worker) {
+  const queue = items.map((item, index) => ({ item, index }));
+  const workerCount = Math.min(Math.max(concurrency, 1), queue.length);
+
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (queue.length > 0) {
+      const next = queue.shift();
+
+      if (!next) {
+        return;
+      }
+
+      await worker(next.item, next.index);
+    }
+  }));
 }
 
 function getBatchConversationJobPayload(job) {
@@ -56,6 +84,7 @@ function getBatchConversationJobPayload(job) {
     failureCount: job.failureCount,
     memberDuration: batchConversationMemberDuration,
     memberSyncDelayMs: batchConversationMemberSyncDelayMs,
+    concurrency: batchConversationConcurrency,
     memberSuccessCount: job.memberSuccessCount,
     connectionSuccessCount: job.connectionSuccessCount,
     messageSuccessCount: job.messageSuccessCount,
@@ -72,7 +101,7 @@ function scheduleBatchConversationJobCleanup(jobId) {
 
 async function runBatchCreateConversationJob(job, senders) {
   try {
-    for (const sender of senders) {
+    await runWithConcurrency(senders, batchConversationConcurrency, async (sender, index) => {
       let step = "开通会员";
       let memberOk = false;
       let connectionOk = false;
@@ -109,6 +138,7 @@ async function runBatchCreateConversationJob(job, senders) {
         job.successCount += 1;
         job.results.push({
           ok: true,
+          index: index + 1,
           userId: sender.userId,
           fromUuid: sender.uuid,
           toUserId: job.toUserId,
@@ -130,6 +160,7 @@ async function runBatchCreateConversationJob(job, senders) {
         job.failureCount += 1;
         job.results.push({
           ok: false,
+          index: index + 1,
           userId: sender.userId,
           fromUuid: sender.uuid,
           toUserId: job.toUserId,
@@ -142,9 +173,11 @@ async function runBatchCreateConversationJob(job, senders) {
         });
       } finally {
         job.completedCount += 1;
+        job.currentStep = `并发执行中：${job.completedCount}/${job.totalCount}`;
       }
-    }
+    });
 
+    job.results.sort((left, right) => (left.index ?? 0) - (right.index ?? 0));
     job.status = "completed";
     job.currentStep = "执行完成";
     job.finishedAt = Date.now();
@@ -166,6 +199,18 @@ function normalizeUserId(value) {
   }
 
   return userId;
+}
+
+function normalizeUserIdentifier(value) {
+  const identifier = String(value ?? "").trim();
+
+  if (!/^\d{1,64}$/.test(identifier)) {
+    throw Object.assign(new Error("用户标识只能填写用户id或uuid"), {
+      statusCode: 400
+    });
+  }
+
+  return identifier;
 }
 
 function normalizeUserIds(value) {
@@ -200,13 +245,7 @@ async function resolveUserIdInput(value) {
 
 async function resolveUserIdsInput(value) {
   const userIds = normalizeUserIds(value);
-  const resolvedUserIds = [];
-
-  for (const userId of userIds) {
-    resolvedUserIds.push(await resolveVidateUserId(userId));
-  }
-
-  return resolvedUserIds;
+  return Promise.all(userIds.map((userId) => resolveVidateUserId(userId)));
 }
 
 function normalizeBalance(value) {
@@ -231,6 +270,30 @@ function normalizePositiveCount(value) {
   }
 
   return Number(countText);
+}
+
+function normalizeFacelivenessCount(value) {
+  const countText = String(value ?? "").trim();
+
+  if (!/^\d{1,12}$/.test(countText) || Number(countText) <= 0) {
+    throw Object.assign(new Error("人脸审核次数只能填写 1 到 999999999999 之间的整数"), {
+      statusCode: 400
+    });
+  }
+
+  return Number(countText);
+}
+
+function normalizeStreamerAuditStatus(value) {
+  const statusText = String(value ?? "").trim();
+
+  if (!/^[012]$/.test(statusText)) {
+    throw Object.assign(new Error("主播状态只能选择 0=待审核、1=已通过、2=未通过"), {
+      statusCode: 400
+    });
+  }
+
+  return Number(statusText);
 }
 
 function normalizeDuration(value) {
@@ -363,8 +426,100 @@ function normalizeMessageText(value) {
   return text;
 }
 
+function normalizeSoftDeleteLookup(value) {
+  const lookup = String(value ?? "").trim();
+
+  if (!/^[\p{L}\p{N} .:_/@+-]{1,255}$/u.test(lookup)) {
+    throw Object.assign(new Error("用户标识只能包含字母、数字、空格、点、冒号、下划线、中划线、斜杠、@ 或加号，长度不能超过 255"), {
+      statusCode: 400
+    });
+  }
+
+  return lookup;
+}
+
+function normalizeClientId(value) {
+  const clientId = String(value ?? "").trim();
+
+  if (!/^[^\r\n\t]{1,255}$/.test(clientId)) {
+    throw Object.assign(new Error("client_id 不能为空且长度不能超过 255"), {
+      statusCode: 400
+    });
+  }
+
+  return clientId;
+}
+
+function normalizeReadOnlySql(value) {
+  const rawSql = String(value ?? "").trim();
+  const sql = rawSql.replace(/;\s*$/, "").trim();
+  const command = sql.match(/^([A-Za-z]+)/)?.[1]?.toUpperCase() ?? "";
+  const allowedCommands = new Set(["SELECT", "SHOW", "DESCRIBE", "DESC", "EXPLAIN"]);
+
+  if (sql.length === 0 || sql.length > 10000) {
+    throw Object.assign(new Error("查询 SQL 不能为空且长度不能超过 10000"), {
+      statusCode: 400
+    });
+  }
+
+  if (sql.includes(";")) {
+    throw Object.assign(new Error("一次只能执行一条查询 SQL"), {
+      statusCode: 400
+    });
+  }
+
+  if (!allowedCommands.has(command)) {
+    throw Object.assign(new Error("只允许执行 SELECT、SHOW、DESCRIBE、DESC、EXPLAIN 查询"), {
+      statusCode: 400
+    });
+  }
+
+  if (/\b(INTO\s+OUTFILE|INTO\s+DUMPFILE|FOR\s+UPDATE|LOCK\s+IN\s+SHARE\s+MODE)\b/i.test(sql)) {
+    throw Object.assign(new Error("查询 SQL 不允许包含写文件或加锁语句"), {
+      statusCode: 400
+    });
+  }
+
+  return sql;
+}
+
 app.get("/api/config", (_request, response) => {
   response.json(getPublicRuntimeConfig());
+});
+
+app.get("/api/users/soft-delete/candidates", async (request, response, next) => {
+  try {
+    const lookup = normalizeSoftDeleteLookup(request.query.lookup ?? request.query.userId ?? request.query.uuid ?? request.query.clientId);
+    const result = await getSoftDeleteUserCandidates(lookup);
+
+    response.json({
+      ok: true,
+      ...result
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/users/soft-delete", async (request, response, next) => {
+  try {
+    if (request.body?.confirm !== true) {
+      throw Object.assign(new Error("执行前必须确认软注销操作"), {
+        statusCode: 400
+      });
+    }
+
+    const clientId = normalizeClientId(request.body?.clientId);
+    const userIds = normalizeUserIds(request.body?.userIds ?? request.body?.ids);
+    const result = await softDeleteUsersByClientId(clientId, userIds);
+
+    response.json({
+      ok: true,
+      ...result
+    });
+  } catch (error) {
+    next(error);
+  }
 });
 
 app.get("/api/sayhi-records/query-info", (request, response, next) => {
@@ -402,12 +557,20 @@ app.post("/api/sayhi-records/delete", async (request, response, next) => {
 
     const userId = await resolveUserIdInput(request.body?.userId);
     const uuid = await getVidateUserUuid(userId);
-    const result = await deleteSayhiData(uuid);
+    const [mongoResult, mysqlResult] = await Promise.all([
+      deleteSayhiData(userId, uuid),
+      deleteSayhiMysqlData(userId)
+    ]);
 
     response.json({
       ok: true,
       userId,
-      ...result
+      uuid,
+      totalDeleted: mongoResult.totalDeleted + mysqlResult.totalDeleted,
+      results: [
+        ...mongoResult.results,
+        ...mysqlResult.results
+      ]
     });
   } catch (error) {
     next(error);
@@ -502,27 +665,27 @@ app.post("/api/member-subscription/activate", async (request, response, next) =>
 
     const userIds = await resolveUserIdsInput(request.body?.uid ?? request.body?.userId ?? request.body?.uids);
     const duration = normalizeDuration(request.body?.duration);
-    const results = [];
+    const results = new Array(userIds.length);
 
-    for (const userId of userIds) {
+    await runWithConcurrency(userIds, memberSubscriptionConcurrency, async (userId, index) => {
       try {
         const result = await activateMemberSubscription(userId, duration);
         const callback = await notifyMemberBecameMember(userId);
 
-        results.push({
+        results[index] = {
           ok: true,
           ...result,
           callback
-        });
+        };
       } catch (error) {
-        results.push({
+        results[index] = {
           ok: false,
           userId,
           duration,
           error: error.message || "执行失败"
-        });
+        };
       }
-    }
+    });
 
     const successCount = results.filter((item) => item.ok).length;
     const failureCount = results.length - successCount;
@@ -755,6 +918,90 @@ app.post("/api/streamer-ppv/approve", async (request, response, next) => {
   }
 });
 
+app.post("/api/streamer-faceliveness-count/set", async (request, response, next) => {
+  try {
+    const identifier = normalizeUserIdentifier(request.body?.userId ?? request.body?.uid ?? request.body?.uuid);
+    const count = normalizeFacelivenessCount(request.body?.count);
+    const resolved = await resolveVidateUserIdWithSqlDebug(identifier);
+    const result = await setStreamerFacelivenessCount(resolved.userId, count);
+
+    response.json({
+      ok: true,
+      ...result,
+      sqlDebug: [
+        ...(resolved.sqlDebug ?? []),
+        ...(result.sqlDebug ?? [])
+      ]
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/streamer-audit-status/set", async (request, response, next) => {
+  try {
+    if (request.body?.confirm !== true) {
+      throw Object.assign(new Error("执行前必须确认更新操作"), {
+        statusCode: 400
+      });
+    }
+
+    const identifier = normalizeUserIdentifier(request.body?.userId ?? request.body?.uid ?? request.body?.uuid);
+    const auditStatus = normalizeStreamerAuditStatus(request.body?.auditStatus);
+    const userId = await resolveVidateUserId(identifier);
+    const result = await setStreamerAuditStatus(userId, auditStatus);
+
+    response.json({
+      ok: true,
+      ...result
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/streamer/delete", async (request, response, next) => {
+  try {
+    if (request.body?.confirm !== true) {
+      throw Object.assign(new Error("执行前必须确认删除操作"), {
+        statusCode: 400
+      });
+    }
+
+    const identifier = normalizeUserIdentifier(request.body?.userId ?? request.body?.uid ?? request.body?.uuid);
+    const userId = await resolveVidateUserId(identifier);
+    const result = await deleteStreamerUser(userId);
+
+    response.json({
+      ok: true,
+      ...result
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/streamer/interview-video/delete", async (request, response, next) => {
+  try {
+    if (request.body?.confirm !== true) {
+      throw Object.assign(new Error("执行前必须确认删除操作"), {
+        statusCode: 400
+      });
+    }
+
+    const identifier = normalizeUserIdentifier(request.body?.userId ?? request.body?.uid ?? request.body?.uuid);
+    const userId = await resolveVidateUserId(identifier);
+    const result = await deleteStreamerInterviewVideo(userId);
+
+    response.json({
+      ok: true,
+      ...result
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.post("/api/anchor-password/set", async (request, response, next) => {
   try {
     if (request.body?.confirm !== true) {
@@ -796,12 +1043,28 @@ app.post("/api/audit-status/set", async (request, response, next) => {
   }
 });
 
+app.post("/api/test-data/query", async (request, response, next) => {
+  try {
+    const sql = normalizeReadOnlySql(request.body?.sql);
+    const result = await queryTestDataSql(sql);
+
+    response.json({
+      ok: true,
+      result
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.use((error, _request, response, _next) => {
   const statusCode = error.statusCode ?? 500;
 
   response.status(statusCode).json({
     ok: false,
-    error: error.message
+    error: error.message,
+    ...(error.userId ? { userId: error.userId } : {}),
+    ...(error.sqlDebug ? { sqlDebug: error.sqlDebug } : {})
   });
 });
 

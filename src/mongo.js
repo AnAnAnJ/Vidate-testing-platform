@@ -63,24 +63,41 @@ export async function querySayhiRecords(uuid) {
   };
 }
 
-export async function deleteSayhiData(uuid) {
+export async function deleteSayhiData(userId, uuid) {
   const mongoClient = getClient();
 
   await mongoClient.connect();
 
   const database = mongoClient.db(config.mongo.database);
-  const filter = {
+  const recordFilter = {
     from_uuid: uuid
   };
-  const recordResult = await database.collection(config.mongo.sayhiCollection).deleteMany(filter);
+  const strategyFilter = {
+    user_id: {
+      $in: [Number(userId), String(userId)]
+    }
+  };
+  const [recordResult, strategyResult] = await Promise.all([
+    database.collection(config.mongo.sayhiCollection).deleteMany(recordFilter),
+    database.collection(config.mongo.sayhiStrategyCollection).deleteMany(strategyFilter)
+  ]);
 
   return {
+    userId,
     uuid,
-    totalDeleted: recordResult.deletedCount,
+    totalDeleted: recordResult.deletedCount + strategyResult.deletedCount,
     results: [
       {
+        type: "Mongo",
+        source: config.mongo.sayhiCollection,
         name: "sayhi记录",
         deletedCount: recordResult.deletedCount
+      },
+      {
+        type: "Mongo",
+        source: config.mongo.sayhiStrategyCollection,
+        name: "消息策略",
+        deletedCount: strategyResult.deletedCount
       }
     ]
   };

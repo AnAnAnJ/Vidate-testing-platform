@@ -24,6 +24,20 @@ const sayhiCountTarget = {
   deletedColumn: "deleted_at"
 };
 
+const streamerSayhiRecordTarget = {
+  name: "Vidate streamer sayhi record",
+  database: "vidate_test",
+  table: "streamer_sayhi_record",
+  userColumn: "user_id"
+};
+
+const userPayOpenTarget = {
+  name: "Vidate user pay open",
+  database: "vidate_test",
+  table: "user_pay_open",
+  userColumn: "user_id"
+};
+
 const auditStatusTarget = {
   name: "Joymeet version audit status",
   database: "joymeet_test",
@@ -88,10 +102,31 @@ const streamerPpvTarget = {
   statusColumn: "status"
 };
 
+const streamerDetailTarget = {
+  name: "Vidate streamer detail",
+  database: "vidate_test",
+  table: "streamer_detail",
+  userColumn: "user_id",
+  facelivenessCountColumn: "faceliveness_count",
+  auditStatusColumn: "audit_status"
+};
+
+const userResourceTarget = {
+  name: "Vidate user resource",
+  database: "vidate_test",
+  table: "user_resource",
+  userColumn: "user_id",
+  typeColumn: "type",
+  deletedColumn: "deleted_at"
+};
+
 const userAuthTarget = {
   name: "Vidate user auth",
   database: "vidate_test",
-  table: "user_auth"
+  table: "user_auth",
+  userColumn: "user_id",
+  typeColumn: "type",
+  secretColumn: "secret"
 };
 
 const vidateUserTarget = {
@@ -100,7 +135,24 @@ const vidateUserTarget = {
   table: "user",
   idColumn: "id",
   uuidColumn: "uuid",
-  numberColumn: "number"
+  numberColumn: "number",
+  typeColumn: "type",
+  nicknameColumn: "nickname",
+  emailColumn: "email"
+};
+
+const userDetailTarget = {
+  name: "Vidate user detail",
+  database: "vidate_test",
+  table: "user_detail",
+  userColumn: "user_id",
+  clientIdColumn: "client_id"
+};
+
+const softDeleteUserConfig = {
+  normalTypes: new Set(["100", "200", "1100"]),
+  systemTypes: new Set(["300", "400", "401", "800"]),
+  developerTypes: new Set([])
 };
 
 const anchorPasswordConfig = {
@@ -110,6 +162,7 @@ const anchorPasswordConfig = {
   secret: "$2y$10$NOmr1u9s0ELr.hkWlbNk0.LOwP/e5yLE/trPFv55aX.vxzYYPHjC.",
   timestamp: 1774349346
 };
+const testDataQueryMaxRows = 200;
 
 function assertIdentifier(value) {
   if (!/^[A-Za-z0-9_]+$/.test(value)) {
@@ -227,6 +280,413 @@ async function insertSayhiCount(connection, userId, count) {
 
   const [result] = await connection.execute(sql, [userId, count]);
   return result;
+}
+
+async function deleteByUserId(connection, target, userId) {
+  const sql = [
+    `DELETE FROM ${tableReference(target)}`,
+    `WHERE ${assertIdentifier(target.userColumn)} = ?`
+  ].join(" ");
+
+  const [result] = await connection.execute(sql, [userId]);
+  return result;
+}
+
+function buildPlaceholders(values) {
+  return values.map(() => "?").join(", ");
+}
+
+function getSoftDeleteUserTypeInfo(userType) {
+  const typeKey = String(userType ?? "");
+
+  if (softDeleteUserConfig.developerTypes.has(typeKey)) {
+    return {
+      category: "developer",
+      categoryName: "开发者账号",
+      suffix: "",
+      selectable: false,
+      reason: "开发者账号不出现在可删列表"
+    };
+  }
+
+  if (softDeleteUserConfig.normalTypes.has(typeKey)) {
+    return {
+      category: "normal",
+      categoryName: "普通可删用户",
+      suffix: "_del",
+      selectable: true,
+      reason: ""
+    };
+  }
+
+  if (softDeleteUserConfig.systemTypes.has(typeKey)) {
+    return {
+      category: "system",
+      categoryName: "系统账号",
+      suffix: "_sys",
+      selectable: true,
+      reason: "系统账号只改 client_id 和 secret"
+    };
+  }
+
+  return {
+    category: "retained",
+    categoryName: "保留用户",
+    suffix: "",
+    selectable: false,
+    reason: `未配置 user.type=${typeKey} 的软注销策略`
+  };
+}
+
+function hasSoftDeleteSuffix(value) {
+  const text = String(value ?? "");
+
+  return text.endsWith("_del") || text.endsWith("_sys");
+}
+
+function mapSoftDeleteUserRow(row) {
+  const typeInfo = getSoftDeleteUserTypeInfo(row.userType);
+  const softDeleted = hasSoftDeleteSuffix(row.nickname)
+    || hasSoftDeleteSuffix(row.email)
+    || hasSoftDeleteSuffix(row.clientId);
+
+  return {
+    userId: String(row.userId),
+    uuid: row.uuid ? String(row.uuid) : "",
+    userType: row.userType === null || row.userType === undefined ? "" : String(row.userType),
+    nickname: row.nickname ?? "",
+    email: row.email ?? "",
+    clientId: row.clientId ?? "",
+    detailAppName: row.detailAppName ?? "",
+    runAppName: row.runAppName ?? "",
+    os: row.os ?? "",
+    regOs: row.regOs ?? "",
+    regVersion: row.regVersion ?? "",
+    runVersion: row.runVersion ?? "",
+    ipAddr: row.ipAddr ?? "",
+    userAgent: row.userAgent ?? "",
+    zAppInfo: row.zAppInfo ?? "",
+    softDeleted,
+    ...typeInfo
+  };
+}
+
+function buildSoftDeleteUserSelect(whereSql, tailSql = "") {
+  return [
+    `SELECT CAST(${qualifiedIdentifier("u", vidateUserTarget.idColumn)} AS CHAR) AS userId,`,
+    `CAST(${qualifiedIdentifier("u", vidateUserTarget.uuidColumn)} AS CHAR) AS uuid,`,
+    `${qualifiedIdentifier("u", vidateUserTarget.typeColumn)} AS userType,`,
+    `${qualifiedIdentifier("u", vidateUserTarget.nicknameColumn)} AS nickname,`,
+    `${qualifiedIdentifier("u", vidateUserTarget.emailColumn)} AS email,`,
+    `${qualifiedIdentifier("ud", userDetailTarget.clientIdColumn)} AS clientId,`,
+    `${qualifiedIdentifier("ud", "app_name")} AS detailAppName,`,
+    `${qualifiedIdentifier("ud", "run_app_name")} AS runAppName,`,
+    `${qualifiedIdentifier("ud", "os")} AS os,`,
+    `${qualifiedIdentifier("ud", "reg_os")} AS regOs,`,
+    `${qualifiedIdentifier("ud", "reg_version")} AS regVersion,`,
+    `${qualifiedIdentifier("ud", "run_version")} AS runVersion,`,
+    `${qualifiedIdentifier("ud", "ip_addr")} AS ipAddr,`,
+    `${qualifiedIdentifier("ud", "user_agent")} AS userAgent,`,
+    `${qualifiedIdentifier("ud", "z_app_info")} AS zAppInfo`,
+    `FROM ${tableReference(userDetailTarget)} AS ${assertIdentifier("ud")}`,
+    `INNER JOIN ${tableReference(vidateUserTarget)} AS ${assertIdentifier("u")}`,
+    `ON ${qualifiedIdentifier("u", vidateUserTarget.idColumn)} = ${qualifiedIdentifier("ud", userDetailTarget.userColumn)}`,
+    `WHERE ${whereSql}`,
+    tailSql
+  ].filter(Boolean).join(" ");
+}
+
+function getNotSoftDeletedUserSql() {
+  return [
+    `RIGHT(COALESCE(${qualifiedIdentifier("u", vidateUserTarget.nicknameColumn)}, ''), 4) <> '_del'`,
+    `RIGHT(COALESCE(${qualifiedIdentifier("u", vidateUserTarget.emailColumn)}, ''), 4) <> '_del'`,
+    `RIGHT(COALESCE(${qualifiedIdentifier("ud", userDetailTarget.clientIdColumn)}, ''), 4) <> '_del'`
+  ].join(" AND ");
+}
+
+async function readSoftDeleteSeedByUserLookup(connection, lookup) {
+  const lookupText = String(lookup);
+  const isUuidLookup = /^\d+$/.test(lookupText) && lookupText.length > 10;
+  const whereSql = isUuidLookup
+    ? `${qualifiedIdentifier("u", vidateUserTarget.uuidColumn)} = ?`
+    : `${qualifiedIdentifier("u", vidateUserTarget.idColumn)} = ?`;
+  const sql = buildSoftDeleteUserSelect(
+    whereSql,
+    `ORDER BY ${qualifiedIdentifier("u", vidateUserTarget.idColumn)} DESC LIMIT 1`
+  );
+  const [rows] = await connection.execute(sql, [lookupText]);
+  const row = rows[0];
+
+  if (!row) {
+    throw Object.assign(new Error(isUuidLookup ? "未找到对应 uuid 的用户" : "未找到对应用户id的用户"), {
+      statusCode: 404
+    });
+  }
+
+  if (!row.clientId) {
+    throw Object.assign(new Error("该用户未找到 client_id，无法按设备关联用户"), {
+      statusCode: 404
+    });
+  }
+
+  return {
+    lookupType: isUuidLookup ? "uuid" : "user_id",
+    seedUser: mapSoftDeleteUserRow(row),
+    clientId: row.clientId
+  };
+}
+
+async function readSoftDeleteUsersByClientId(connection, clientId) {
+  const sql = buildSoftDeleteUserSelect(
+    [
+      `${qualifiedIdentifier("ud", userDetailTarget.clientIdColumn)} = ?`,
+      getNotSoftDeletedUserSql()
+    ].join(" AND "),
+    `ORDER BY ${qualifiedIdentifier("u", vidateUserTarget.idColumn)} DESC LIMIT 200`
+  );
+  const [rows] = await connection.execute(sql, [clientId]);
+
+  return rows.map(mapSoftDeleteUserRow);
+}
+
+async function readSoftDeleteUsersByClientIdAndIds(connection, clientId, userIds) {
+  const placeholders = buildPlaceholders(userIds);
+  const sql = buildSoftDeleteUserSelect(
+    [
+      `${qualifiedIdentifier("ud", userDetailTarget.clientIdColumn)} = ?`,
+      `${qualifiedIdentifier("u", vidateUserTarget.idColumn)} IN (${placeholders})`,
+      getNotSoftDeletedUserSql()
+    ].join(" AND "),
+    `ORDER BY ${qualifiedIdentifier("u", vidateUserTarget.idColumn)} DESC`
+  );
+  const [rows] = await connection.execute(sql, [clientId, ...userIds]);
+
+  return rows.map(mapSoftDeleteUserRow);
+}
+
+async function executeSoftDeleteUpdate(connection, sql, params, target, suffix) {
+  const [result] = await connection.execute(sql, params);
+
+  return {
+    target,
+    suffix,
+    affectedRows: result.affectedRows,
+    changedRows: result.changedRows ?? 0
+  };
+}
+
+async function updateDeletedAtByUserId(connection, target, userColumn, userId) {
+  const sql = [
+    `UPDATE ${tableReference(target)}`,
+    "SET `deleted_at` = 1",
+    `WHERE ${assertIdentifier(userColumn)} = ?`
+  ].join(" ");
+  const [result] = await connection.execute(sql, [userId]);
+
+  return {
+    target: `${target.database}.${target.table}`,
+    affectedRows: result.affectedRows,
+    changedRows: result.changedRows ?? 0
+  };
+}
+
+async function updateUserResourceDeletedAtByType(connection, userId, type) {
+  const sql = [
+    `UPDATE ${tableReference(userResourceTarget)}`,
+    `SET ${assertIdentifier(userResourceTarget.deletedColumn)} = UNIX_TIMESTAMP()`,
+    `WHERE ${assertIdentifier(userResourceTarget.userColumn)} = ?`,
+    `AND ${assertIdentifier(userResourceTarget.typeColumn)} = ?`
+  ].join(" ");
+  const [result] = await connection.execute(sql, [userId, type]);
+
+  return {
+    target: `${userResourceTarget.database}.${userResourceTarget.table}`,
+    type,
+    affectedRows: result.affectedRows,
+    changedRows: result.changedRows ?? 0
+  };
+}
+
+async function updateNormalSoftDeleteUsers(connection, userIds) {
+  if (userIds.length === 0) {
+    return [];
+  }
+
+  const suffix = "_del";
+  const placeholders = buildPlaceholders(userIds);
+  const userSql = [
+    `UPDATE ${tableReference(vidateUserTarget)}`,
+    `SET ${assertIdentifier(vidateUserTarget.nicknameColumn)} = CONCAT(COALESCE(${assertIdentifier(vidateUserTarget.nicknameColumn)}, ''), ?),`,
+    `${assertIdentifier(vidateUserTarget.emailColumn)} = CONCAT(COALESCE(${assertIdentifier(vidateUserTarget.emailColumn)}, ''), ?)`,
+    `WHERE ${assertIdentifier(vidateUserTarget.idColumn)} IN (${placeholders})`
+  ].join(" ");
+  const authSql = [
+    `UPDATE ${tableReference(userAuthTarget)}`,
+    `SET ${assertIdentifier(userAuthTarget.secretColumn)} = CONCAT(COALESCE(${assertIdentifier(userAuthTarget.secretColumn)}, ''), ?)`,
+    `WHERE ${assertIdentifier(userAuthTarget.userColumn)} IN (${placeholders})`,
+    `AND ${assertIdentifier(userAuthTarget.typeColumn)} <> ?`
+  ].join(" ");
+  const detailSql = [
+    `UPDATE ${tableReference(userDetailTarget)}`,
+    `SET ${assertIdentifier(userDetailTarget.clientIdColumn)} = CONCAT(COALESCE(${assertIdentifier(userDetailTarget.clientIdColumn)}, ''), ?)`,
+    `WHERE ${assertIdentifier(userDetailTarget.userColumn)} IN (${placeholders})`
+  ].join(" ");
+
+  return [
+    await executeSoftDeleteUpdate(
+      connection,
+      userSql,
+      [suffix, suffix, ...userIds],
+      "vidate_test.user.nickname/email",
+      suffix
+    ),
+    await executeSoftDeleteUpdate(
+      connection,
+      authSql,
+      [suffix, ...userIds, 100],
+      "vidate_test.user_auth.secret(type<>100)",
+      suffix
+    ),
+    await executeSoftDeleteUpdate(
+      connection,
+      detailSql,
+      [suffix, ...userIds],
+      "vidate_test.user_detail.client_id",
+      suffix
+    )
+  ];
+}
+
+async function updateSystemSoftDeleteUsers(connection, userIds) {
+  if (userIds.length === 0) {
+    return [];
+  }
+
+  const suffix = "_sys";
+  const placeholders = buildPlaceholders(userIds);
+  const detailSql = [
+    `UPDATE ${tableReference(userDetailTarget)}`,
+    `SET ${assertIdentifier(userDetailTarget.clientIdColumn)} = CONCAT(COALESCE(${assertIdentifier(userDetailTarget.clientIdColumn)}, ''), ?)`,
+    `WHERE ${assertIdentifier(userDetailTarget.userColumn)} IN (${placeholders})`
+  ].join(" ");
+  const authSql = [
+    `UPDATE ${tableReference(userAuthTarget)}`,
+    `SET ${assertIdentifier(userAuthTarget.secretColumn)} = CONCAT(COALESCE(${assertIdentifier(userAuthTarget.secretColumn)}, ''), ?)`,
+    `WHERE ${assertIdentifier(userAuthTarget.userColumn)} IN (${placeholders})`,
+    `AND ${assertIdentifier(userAuthTarget.typeColumn)} <> ?`
+  ].join(" ");
+
+  return [
+    await executeSoftDeleteUpdate(
+      connection,
+      detailSql,
+      [suffix, ...userIds],
+      "vidate_test.user_detail.client_id",
+      suffix
+    ),
+    await executeSoftDeleteUpdate(
+      connection,
+      authSql,
+      [suffix, ...userIds, 100],
+      "vidate_test.user_auth.secret(type<>100)",
+      suffix
+    )
+  ];
+}
+
+export async function getSoftDeleteUserCandidates(lookup) {
+  const connection = await getPool().getConnection();
+
+  try {
+    const lookupText = String(lookup).trim();
+    const resolved = /^\d+$/.test(lookupText)
+      ? await readSoftDeleteSeedByUserLookup(connection, lookupText)
+      : {
+        lookupType: "client_id",
+        seedUser: null,
+        clientId: lookupText
+      };
+    const users = await readSoftDeleteUsersByClientId(connection, resolved.clientId);
+    const selectableUsers = users.filter((user) => user.selectable);
+    const retainedUsers = users.filter((user) => !user.selectable);
+
+    return {
+      lookupType: resolved.lookupType,
+      lookupValue: lookupText,
+      clientId: resolved.clientId,
+      seedUser: resolved.seedUser,
+      users: selectableUsers,
+      retainedUsers,
+      totalCount: users.length,
+      selectableCount: selectableUsers.length,
+      retainedCount: retainedUsers.length
+    };
+  } finally {
+    connection.release();
+  }
+}
+
+export async function softDeleteUsersByClientId(clientId, userIds) {
+  const uniqueUserIds = [...new Set(userIds.map(String))];
+  const connection = await getPool().getConnection();
+
+  if (uniqueUserIds.length === 0) {
+    throw Object.assign(new Error("请选择需要软注销的用户"), {
+      statusCode: 400
+    });
+  }
+
+  try {
+    await connection.beginTransaction();
+
+    const selectedUsers = await readSoftDeleteUsersByClientIdAndIds(connection, clientId, uniqueUserIds);
+    const foundUserIds = new Set(selectedUsers.map((user) => user.userId));
+    const missingUserIds = uniqueUserIds.filter((userId) => !foundUserIds.has(userId));
+
+    if (missingUserIds.length > 0) {
+      throw Object.assign(new Error(`部分用户不属于当前 client_id 或不存在：${missingUserIds.join(", ")}`), {
+        statusCode: 400
+      });
+    }
+
+    const blockedUsers = selectedUsers.filter((user) => !user.selectable);
+
+    if (blockedUsers.length > 0) {
+      throw Object.assign(
+        new Error(`存在不可软注销用户：${blockedUsers.map((user) => `${user.userId}(${user.reason})`).join(", ")}`),
+        { statusCode: 400 }
+      );
+    }
+
+    const normalUserIds = selectedUsers.filter((user) => user.category === "normal").map((user) => user.userId);
+    const systemUserIds = selectedUsers.filter((user) => user.category === "system").map((user) => user.userId);
+    const operations = [
+      ...(await updateNormalSoftDeleteUsers(connection, normalUserIds)),
+      ...(await updateSystemSoftDeleteUsers(connection, systemUserIds))
+    ];
+
+    await connection.commit();
+
+    return {
+      status: "数据库软注销成功",
+      clientId,
+      totalCount: selectedUsers.length,
+      normalCount: normalUserIds.length,
+      systemCount: systemUserIds.length,
+      users: selectedUsers,
+      operations,
+      cache: {
+        target: "delUserInfoHashData",
+        status: "跳过",
+        reason: "当前项目未配置 Redis 连接，未执行用户缓存删除"
+      }
+    };
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
 }
 
 async function readJoymeetUsersByAppNames(connection, limit, toUserId) {
@@ -444,16 +904,109 @@ async function readVidateUserUuid(connection, userId) {
 }
 
 async function readVidateUserIdByUuid(connection, uuid) {
-  const sql = [
-    `SELECT CAST(${assertIdentifier(vidateUserTarget.idColumn)} AS CHAR) AS userId`,
-    `FROM ${tableReference(vidateUserTarget)}`,
-    `WHERE ${assertIdentifier(vidateUserTarget.uuidColumn)} = ?`,
-    `ORDER BY ${assertIdentifier(vidateUserTarget.idColumn)} DESC`,
-    "LIMIT 10"
-  ].join(" ");
+  const { sql, params } = buildReadVidateUserIdByUuidQuery(uuid);
 
-  const [rows] = await connection.execute(sql, [uuid]);
+  const [rows] = await connection.execute(sql, params);
   return rows[0]?.userId ?? null;
+}
+
+function buildReadVidateUserIdByUuidQuery(uuid) {
+  return {
+    sql: [
+      `SELECT CAST(${assertIdentifier(vidateUserTarget.idColumn)} AS CHAR) AS userId`,
+      `FROM ${tableReference(vidateUserTarget)}`,
+      `WHERE ${assertIdentifier(vidateUserTarget.uuidColumn)} = ?`,
+      `ORDER BY ${assertIdentifier(vidateUserTarget.idColumn)} DESC`,
+      "LIMIT 10"
+    ].join(" "),
+    params: [uuid]
+  };
+}
+
+function buildReadStreamerFacelivenessCountQuery(userId) {
+  return {
+    sql: [
+      `SELECT ${assertIdentifier(streamerDetailTarget.facelivenessCountColumn)} AS facelivenessCount`,
+      `FROM ${tableReference(streamerDetailTarget)}`,
+      `WHERE ${assertIdentifier(streamerDetailTarget.userColumn)} = ?`,
+      "LIMIT 1"
+    ].join(" "),
+    params: [userId]
+  };
+}
+
+function buildUpdateStreamerFacelivenessCountQuery(userId, count) {
+  return {
+    sql: [
+      `UPDATE ${tableReference(streamerDetailTarget)}`,
+      `SET ${assertIdentifier(streamerDetailTarget.facelivenessCountColumn)} = ?`,
+      `WHERE ${assertIdentifier(streamerDetailTarget.userColumn)} = ?`
+    ].join(" "),
+    params: [count, userId]
+  };
+}
+
+function buildReadStreamerAuditStatusQuery(userId) {
+  return {
+    sql: [
+      `SELECT ${assertIdentifier(streamerDetailTarget.auditStatusColumn)} AS auditStatus`,
+      `FROM ${tableReference(streamerDetailTarget)}`,
+      `WHERE ${assertIdentifier(streamerDetailTarget.userColumn)} = ?`,
+      "LIMIT 1"
+    ].join(" "),
+    params: [userId]
+  };
+}
+
+function buildUpdateStreamerAuditStatusQuery(userId, auditStatus) {
+  return {
+    sql: [
+      `UPDATE ${tableReference(streamerDetailTarget)}`,
+      `SET ${assertIdentifier(streamerDetailTarget.auditStatusColumn)} = ?`,
+      `WHERE ${assertIdentifier(streamerDetailTarget.userColumn)} = ?`
+    ].join(" "),
+    params: [auditStatus, userId]
+  };
+}
+
+function createSqlDebug(label, query) {
+  return {
+    label,
+    sql: query.sql,
+    params: query.params
+  };
+}
+
+async function readVidateUserIdByUuidWithDebug(connection, uuid) {
+  const query = buildReadVidateUserIdByUuidQuery(uuid);
+  const [rows] = await connection.execute(query.sql, query.params);
+
+  return {
+    userId: rows[0]?.userId ?? null,
+    sqlDebug: [createSqlDebug("UUID 反查 user_id", query)]
+  };
+}
+
+async function resolveVidateUserIdWithDebug(connection, userIdentifier) {
+  const value = String(userIdentifier ?? "").trim();
+
+  if (value.length <= 10) {
+    return {
+      userId: value,
+      sqlDebug: []
+    };
+  }
+
+  const result = await readVidateUserIdByUuidWithDebug(connection, value);
+
+  if (!result.userId) {
+    throw Object.assign(new Error("未找到用户 id"), {
+      statusCode: 404,
+      sqlDebug: result.sqlDebug
+    });
+  }
+
+  return result;
 }
 
 async function readFreeCallRefreshAt(connection, userId) {
@@ -536,6 +1089,40 @@ async function updateStreamerPpvStatusByIds(connection, ids, targetStatus) {
     result,
     sql,
     params
+  };
+}
+
+async function readStreamerFacelivenessCount(connection, userId) {
+  const { sql, params } = buildReadStreamerFacelivenessCountQuery(userId);
+
+  const [rows] = await connection.execute(sql, params);
+  return rows[0] ?? null;
+}
+
+async function updateStreamerFacelivenessCount(connection, userId, count) {
+  const query = buildUpdateStreamerFacelivenessCountQuery(userId, count);
+
+  const [result] = await connection.execute(query.sql, query.params);
+  return {
+    result,
+    sqlDebug: [createSqlDebug("更新人脸审核次数", query)]
+  };
+}
+
+async function readStreamerAuditStatus(connection, userId) {
+  const { sql, params } = buildReadStreamerAuditStatusQuery(userId);
+
+  const [rows] = await connection.execute(sql, params);
+  return rows[0] ?? null;
+}
+
+async function updateStreamerAuditStatus(connection, userId, auditStatus) {
+  const query = buildUpdateStreamerAuditStatusQuery(userId, auditStatus);
+
+  const [result] = await connection.execute(query.sql, query.params);
+  return {
+    result,
+    sqlDebug: [createSqlDebug("更新主播状态", query)]
   };
 }
 
@@ -649,6 +1236,50 @@ export async function setSayhiCount(userId, count) {
   }
 }
 
+export async function deleteSayhiMysqlData(userId) {
+  const connection = await getPool().getConnection();
+
+  try {
+    await connection.beginTransaction();
+
+    const countResult = await deleteByUserId(connection, sayhiCountTarget, userId);
+    const recordResult = await deleteByUserId(connection, streamerSayhiRecordTarget, userId);
+    const payOpenResult = await deleteByUserId(connection, userPayOpenTarget, userId);
+
+    await connection.commit();
+
+    return {
+      userId,
+      totalDeleted: countResult.affectedRows + recordResult.affectedRows + payOpenResult.affectedRows,
+      results: [
+        {
+          type: "MySQL",
+          source: `${sayhiCountTarget.database}.${sayhiCountTarget.table}`,
+          name: "用户sayhi次数",
+          deletedCount: countResult.affectedRows
+        },
+        {
+          type: "MySQL",
+          source: `${streamerSayhiRecordTarget.database}.${streamerSayhiRecordTarget.table}`,
+          name: "主播sayhi记录",
+          deletedCount: recordResult.affectedRows
+        },
+        {
+          type: "MySQL",
+          source: `${userPayOpenTarget.database}.${userPayOpenTarget.table}`,
+          name: "用户付费开启记录",
+          deletedCount: payOpenResult.affectedRows
+        }
+      ]
+    };
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
 export async function getVidateUserUuid(userId) {
   const connection = await getPool().getConnection();
 
@@ -686,6 +1317,16 @@ export async function resolveVidateUserId(userIdentifier) {
     }
 
     return userId;
+  } finally {
+    connection.release();
+  }
+}
+
+export async function resolveVidateUserIdWithSqlDebug(userIdentifier) {
+  const connection = await getPool().getConnection();
+
+  try {
+    return await resolveVidateUserIdWithDebug(connection, userIdentifier);
   } finally {
     connection.release();
   }
@@ -930,6 +1571,112 @@ export async function approveStreamerPpv(userId, targetStatus, count) {
   }
 }
 
+export async function setStreamerFacelivenessCount(userId, count) {
+  const connection = await getPool().getConnection();
+  const sqlDebug = [];
+
+  try {
+    await connection.beginTransaction();
+
+    const beforeQuery = buildReadStreamerFacelivenessCountQuery(userId);
+    const before = await readStreamerFacelivenessCount(connection, userId);
+    sqlDebug.push(createSqlDebug("读取更新前次数", beforeQuery));
+
+    if (!before) {
+      throw Object.assign(new Error("未找到主播详情记录"), {
+        statusCode: 404,
+        userId,
+        sqlDebug
+      });
+    }
+
+    const update = await updateStreamerFacelivenessCount(connection, userId, count);
+    sqlDebug.push(...update.sqlDebug);
+
+    const afterQuery = buildReadStreamerFacelivenessCountQuery(userId);
+    const after = await readStreamerFacelivenessCount(connection, userId);
+    sqlDebug.push(createSqlDebug("读取更新后次数", afterQuery));
+
+    await connection.commit();
+
+    return {
+      userId,
+      targetCount: count,
+      result: {
+        name: streamerDetailTarget.name,
+        target: "主播人脸审核次数",
+        status: update.result.affectedRows > 0 ? "成功" : "失败",
+        affectedRows: update.result.affectedRows,
+        changedRows: update.result.changedRows ?? 0,
+        beforeCount: before.facelivenessCount,
+        afterCount: after?.facelivenessCount ?? null
+      },
+      sqlDebug
+    };
+  } catch (error) {
+    await connection.rollback();
+    if (!error.sqlDebug && sqlDebug.length > 0) {
+      error.sqlDebug = sqlDebug;
+    }
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+export async function setStreamerAuditStatus(userId, auditStatus) {
+  const connection = await getPool().getConnection();
+  const sqlDebug = [];
+
+  try {
+    await connection.beginTransaction();
+
+    const beforeQuery = buildReadStreamerAuditStatusQuery(userId);
+    const before = await readStreamerAuditStatus(connection, userId);
+    sqlDebug.push(createSqlDebug("读取更新前状态", beforeQuery));
+
+    if (!before) {
+      throw Object.assign(new Error("未找到主播详情记录"), {
+        statusCode: 404,
+        userId,
+        sqlDebug
+      });
+    }
+
+    const update = await updateStreamerAuditStatus(connection, userId, auditStatus);
+    sqlDebug.push(...update.sqlDebug);
+
+    const afterQuery = buildReadStreamerAuditStatusQuery(userId);
+    const after = await readStreamerAuditStatus(connection, userId);
+    sqlDebug.push(createSqlDebug("读取更新后状态", afterQuery));
+
+    await connection.commit();
+
+    return {
+      userId,
+      targetAuditStatus: auditStatus,
+      result: {
+        name: streamerDetailTarget.name,
+        target: "主播状态变更",
+        status: update.result.affectedRows > 0 ? "成功" : "失败",
+        affectedRows: update.result.affectedRows,
+        changedRows: update.result.changedRows ?? 0,
+        beforeAuditStatus: before.auditStatus,
+        afterAuditStatus: after?.auditStatus ?? null
+      },
+      sqlDebug
+    };
+  } catch (error) {
+    await connection.rollback();
+    if (!error.sqlDebug && sqlDebug.length > 0) {
+      error.sqlDebug = sqlDebug;
+    }
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
 export async function listJoymeetUsersForConversation(limit, toUserId) {
   const connection = await getPool().getConnection();
 
@@ -977,6 +1724,101 @@ export async function setAnchorPassword(userId) {
   }
 }
 
+export async function deleteStreamerUser(userId) {
+  const connection = await getPool().getConnection();
+
+  try {
+    await connection.beginTransaction();
+
+    const uuid = await readVidateUserUuid(connection, userId);
+
+    if (!uuid) {
+      throw Object.assign(new Error("未找到主播用户"), {
+        statusCode: 404
+      });
+    }
+
+    const results = [
+      await updateDeletedAtByUserId(connection, userAuthTarget, userAuthTarget.userColumn, userId),
+      await updateDeletedAtByUserId(connection, vidateUserTarget, vidateUserTarget.idColumn, userId),
+      await updateDeletedAtByUserId(connection, userDetailTarget, userDetailTarget.userColumn, userId)
+    ];
+    const affectedRows = results.reduce((total, item) => total + Number(item.affectedRows ?? 0), 0);
+
+    await connection.commit();
+
+    return {
+      userId,
+      uuid,
+      result: {
+        target: "删除主播",
+        status: affectedRows > 0 ? "成功" : "失败",
+        affectedRows,
+        results
+      }
+    };
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+export async function deleteStreamerInterviewVideo(userId) {
+  const connection = await getPool().getConnection();
+  const interviewVideoType = 600;
+
+  try {
+    await connection.beginTransaction();
+
+    const result = await updateUserResourceDeletedAtByType(connection, userId, interviewVideoType);
+
+    await connection.commit();
+
+    return {
+      userId,
+      result: {
+        target: `${userResourceTarget.database}.${userResourceTarget.table}`,
+        type: interviewVideoType,
+        status: result.affectedRows > 0 ? "成功" : "失败",
+        affectedRows: result.affectedRows,
+        changedRows: result.changedRows
+      }
+    };
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+export async function queryTestDataSql(sql) {
+  const connection = await getPool().getConnection();
+
+  try {
+    const [rows, fields] = await connection.query(sql);
+    const resultRows = Array.isArray(rows) ? rows : [];
+    const columns = Array.isArray(fields) && fields.length > 0
+      ? fields.map((field) => field.name)
+      : Object.keys(resultRows[0] ?? {});
+    const limitedRows = resultRows.slice(0, testDataQueryMaxRows);
+
+    return {
+      sql,
+      columns,
+      rows: limitedRows,
+      totalRows: resultRows.length,
+      displayedRows: limitedRows.length,
+      maxRows: testDataQueryMaxRows,
+      truncated: resultRows.length > limitedRows.length
+    };
+  } finally {
+    connection.release();
+  }
+}
+
 export function getPublicRuntimeConfig() {
   const missingKeys = getMissingDbConfigKeys();
 
@@ -1005,6 +1847,12 @@ export function getPublicRuntimeConfig() {
     neteaseMessage: {
       configured: getMissingNeteaseMessageConfigKeys().length === 0,
       missingKeys: getMissingNeteaseMessageConfigKeys()
+    },
+    batch: {
+      memberSubscriptionConcurrency: config.batch.memberSubscriptionConcurrency,
+      conversationConcurrency: config.batch.conversationConcurrency,
+      conversationMemberDuration: config.batch.conversationMemberDuration,
+      conversationMemberSyncDelayMs: config.batch.conversationMemberSyncDelayMs
     }
   };
 }

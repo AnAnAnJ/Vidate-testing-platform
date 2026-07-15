@@ -81,6 +81,12 @@ export const config = {
     appKey: process.env.NETEASE_APP_KEY,
     appSecret: process.env.NETEASE_APP_SECRET,
     timeoutMs: readPositiveInteger("NETEASE_MESSAGE_TIMEOUT_MS", 10000)
+  },
+  batch: {
+    memberSubscriptionConcurrency: readPositiveInteger("MEMBER_SUBSCRIPTION_CONCURRENCY", 5),
+    conversationConcurrency: readPositiveInteger("BATCH_CONVERSATION_CONCURRENCY", 3),
+    conversationMemberDuration: readPositiveInteger("BATCH_CONVERSATION_MEMBER_DURATION", 86400),
+    conversationMemberSyncDelayMs: readNonNegativeInteger("BATCH_CONVERSATION_MEMBER_SYNC_DELAY_MS", 2000)
   }
 };
 
